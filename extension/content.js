@@ -104,6 +104,10 @@
   function findMountTarget(context) {
     if (!context) return null;
 
+    if (context.platform && context.platform !== "youtube") {
+      return { container: document.body, mode: "floating" };
+    }
+
     if (context.isMusic) {
       if (context.isPlaylistPage) {
         const musicPlSelectors = [
@@ -236,6 +240,91 @@
     } catch (_) {}
   }
 
+  function setupFloatingDrag(root, button, context) {
+    if (!context.platform || context.platform === "youtube" || context.isMusic) return;
+    const storageKey = `ytdl_float_position:${location.hostname}`;
+    let pointerId = null;
+    let startX = 0;
+    let startY = 0;
+    let originLeft = 0;
+    let originTop = 0;
+    let moved = false;
+
+    const clampPosition = (left, top) => {
+      const rect = root.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+      return {
+        left: Math.max(8, Math.min(maxLeft, left)),
+        top: Math.max(8, Math.min(maxTop, top))
+      };
+    };
+
+    const applyPosition = (left, top) => {
+      const clamped = clampPosition(left, top);
+      root.style.position = "fixed";
+      root.style.right = "auto";
+      root.style.bottom = "auto";
+      root.style.left = `${Math.round(clamped.left)}px`;
+      root.style.top = `${Math.round(clamped.top)}px`;
+    };
+
+    if (chrome && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get([storageKey], (result) => {
+        const saved = result && result[storageKey];
+        if (
+          saved &&
+          Number.isFinite(saved.left) &&
+          Number.isFinite(saved.top)
+        ) {
+          applyPosition(saved.left, saved.top);
+        }
+      });
+    }
+
+    button.addEventListener("pointerdown", (evt) => {
+      if (evt.pointerType === "mouse" && evt.button !== 0) return;
+      pointerId = evt.pointerId;
+      startX = evt.clientX;
+      startY = evt.clientY;
+      const rect = root.getBoundingClientRect();
+      originLeft = rect.left;
+      originTop = rect.top;
+      moved = false;
+      try {
+        button.setPointerCapture(pointerId);
+      } catch (_) {}
+      root.classList.add("ytdl-dragging");
+    });
+
+    button.addEventListener("pointermove", (evt) => {
+      if (evt.pointerId !== pointerId) return;
+      const dx = evt.clientX - startX;
+      const dy = evt.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      evt.preventDefault();
+      applyPosition(originLeft + dx, originTop + dy);
+    });
+
+    const finishDrag = (evt) => {
+      if (evt.pointerId !== pointerId) return;
+      pointerId = null;
+      root.classList.remove("ytdl-dragging");
+      if (moved) {
+        root.setAttribute("data-ytdl-drag-moved", "true");
+        const rect = root.getBoundingClientRect();
+        if (chrome && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({
+            [storageKey]: { left: Math.round(rect.left), top: Math.round(rect.top) }
+          });
+        }
+      }
+    };
+    button.addEventListener("pointerup", finishDrag);
+    button.addEventListener("pointercancel", finishDrag);
+  }
+
   function buildButtonRoot(context, mountMode) {
     const root = el("div", "ytdl-btn-root");
     root.id = BTN_ROOT_ID;
@@ -268,10 +357,17 @@
     btn.addEventListener("click", (evt) => {
       evt.preventDefault();
       evt.stopPropagation();
+      if (root.getAttribute("data-ytdl-drag-moved") === "true") {
+        root.removeAttribute("data-ytdl-drag-moved");
+        return;
+      }
       togglePopover(btn);
     });
 
     root.appendChild(btn);
+    if (mountMode === "floating") {
+      setupFloatingDrag(root, btn, context);
+    }
     return root;
   }
 

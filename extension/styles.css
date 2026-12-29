@@ -37,6 +37,19 @@
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.ytdl-btn-root.ytdl-dragging {
+  cursor: grabbing;
+  opacity: 0.92;
+  touch-action: none;
+  user-select: none;
+}
+
+.ytdl-btn-root[data-ytdl-mode="floating"] .ytdl-trigger-btn {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
 .ytdl-trigger-btn:hover {
   background: linear-gradient(135deg, #38bdf8, #818cf8);
   border-color: rgba(255, 255, 255, 0.25);

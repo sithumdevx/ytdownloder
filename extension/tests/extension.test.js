@@ -30,6 +30,40 @@ test("Downloder branding exposes Dark/Light and MP3/WAV plus MP4/MKV/WEBM/MOV co
   assert.match(popupHtml, />MKV<\/button>/);
   assert.match(popupHtml, />WEBM<\/button>/);
   assert.match(popupHtml, />MOV<\/button>/);
+  assert.ok(manifest.host_permissions.some((host) => host.includes("tiktok.com")));
+  assert.ok(manifest.host_permissions.some((host) => host.includes("facebook.com")));
+  assert.ok(manifest.host_permissions.some((host) => host.includes("instagram.com")));
+  assert.ok(manifest.host_permissions.some((host) => host.includes("x.com")));
+  assert.ok(manifest.host_permissions.some((host) => host.includes("twitter.com")));
+});
+
+test("content.js exposes pointer dragging only for non-YouTube floating roots", () => {
+  const content = fs.readFileSync(
+    path.join(__dirname, "..", "content.js"),
+    "utf8"
+  );
+  assert.match(content, /pointerdown/);
+  assert.match(content, /pointermove/);
+  assert.match(content, /pointerup/);
+  assert.match(content, /ytdl_float_position:/);
+  assert.match(content, /context\.platform !== "youtube"/);
+});
+
+test("url-utils routes TikTok, Facebook, Instagram, X, and Twitter URLs", () => {
+  const cases = [
+    ["https://www.tiktok.com/@creator/video/1234567890", "tiktok"],
+    ["https://www.facebook.com/watch/?v=1234567890", "facebook"],
+    ["https://www.instagram.com/reel/ABC123/", "instagram"],
+    ["https://x.com/user/status/1234567890", "x"],
+    ["https://twitter.com/user/status/1234567890", "x"]
+  ];
+  for (const [url, platform] of cases) {
+    const context = utils.parsePageContext(url);
+    assert.equal(context.platform, platform);
+    assert.equal(context.kind, "video");
+    assert.equal(context.hasPlaylist, false);
+  }
+  assert.equal(utils.parsePageContext("https://example.com/video/123"), null);
 });
 
 test("url-utils parses watch, playlist, watch+list, music, and short URLs", () => {

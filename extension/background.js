@@ -5,6 +5,14 @@ const NATIVE_HOST_NAME = globalThis.YTDLUrlUtils.NATIVE_HOST_NAME || "com.ytdl.c
 const REQUEST_TIMEOUT_MS = 35000;
 const NATIVE_TIMEOUT_MS = 7000;
 
+function isSupportedMediaUrl(rawUrl) {
+  return Boolean(
+    globalThis.YTDLUrlUtils &&
+    typeof globalThis.YTDLUrlUtils.parsePageContext === "function" &&
+    globalThis.YTDLUrlUtils.parsePageContext(rawUrl)
+  );
+}
+
 function mapNativeHostError(rawMessage) {
   const msg = String(rawMessage || "Native messaging host call failed.");
   const lower = msg.toLowerCase();
@@ -203,6 +211,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "PROBE_URL": {
+        if (!isSupportedMediaUrl(message.url)) {
+          return { ok: false, status: 400, code: "INVALID_URL", error: "Unsupported media URL." };
+        }
         return fetchJson("/probe", {
           method: "POST",
           body: {
@@ -214,6 +225,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "START_DOWNLOAD": {
+        if (!message.payload || !isSupportedMediaUrl(message.payload.url)) {
+          return { ok: false, status: 400, code: "INVALID_URL", error: "Unsupported media URL." };
+        }
         console.info("[YTDL] POST /download payload:", message.payload);
         const resp = await fetchJson("/download", {
           method: "POST",

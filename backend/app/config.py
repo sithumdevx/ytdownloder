@@ -25,6 +25,33 @@ MAX_PLAYLIST_ITEMS = 200
 PROBE_TIMEOUT_SECONDS = 30
 YTDLP_STALE_DAYS = 45
 
+ALLOWED_MEDIA_HOSTS = frozenset(
+    {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+        "www.youtu.be",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com",
+        "tiktok.com",
+        "www.tiktok.com",
+        "m.tiktok.com",
+        "facebook.com",
+        "www.facebook.com",
+        "m.facebook.com",
+        "fb.watch",
+        "instagram.com",
+        "www.instagram.com",
+        "x.com",
+        "www.x.com",
+        "twitter.com",
+        "www.twitter.com",
+        "mobile.twitter.com",
+    }
+)
+
 
 def default_output_dir() -> Path:
     env_dir = os.environ.get("YTDL_OUTPUT_DIR", "").strip()

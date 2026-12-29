@@ -12,6 +12,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.validators import (
     ValidationError,
     build_safe_output_path,
+    parse_media_url,
     parse_youtube_url,
     resolve_safe_existing_folder,
     sanitize_filename,
@@ -81,6 +82,23 @@ class TestParseYouTubeUrl:
     def test_rejects_invalid_and_unsafe_urls(self, bad_url: str) -> None:
         with pytest.raises(ValidationError):
             parse_youtube_url(bad_url)
+
+    @pytest.mark.parametrize(
+        ("url", "platform"),
+        [
+            ("https://www.tiktok.com/@creator/video/1234567890", "tiktok"),
+            ("https://www.facebook.com/watch/?v=1234567890", "facebook"),
+            ("https://www.instagram.com/reel/ABC123/", "instagram"),
+            ("https://x.com/user/status/1234567890", "x"),
+            ("https://twitter.com/user/status/1234567890", "x"),
+        ],
+    )
+    def test_supported_multi_platform_urls(self, url: str, platform: str) -> None:
+        parsed = parse_media_url(url)
+        assert parsed.platform == platform
+        assert parsed.kind == "video"
+        assert parsed.normalized_url.startswith("https://")
+        assert parsed.has_playlist is False
 
 
 class TestFilenameSanitization:

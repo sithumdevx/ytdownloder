@@ -21,7 +21,21 @@
     "youtu.be",
     "www.youtu.be",
     "youtube-nocookie.com",
-    "www.youtube-nocookie.com"
+    "www.youtube-nocookie.com",
+    "tiktok.com",
+    "www.tiktok.com",
+    "m.tiktok.com",
+    "facebook.com",
+    "www.facebook.com",
+    "m.facebook.com",
+    "fb.watch",
+    "instagram.com",
+    "www.instagram.com",
+    "x.com",
+    "www.x.com",
+    "twitter.com",
+    "www.twitter.com",
+    "mobile.twitter.com"
   ]);
 
   const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -50,6 +64,35 @@
     const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
     if (!ALLOWED_HOSTS.has(host)) {
       return null;
+    }
+
+    if (![
+      "youtube.com",
+      "www.youtube.com",
+      "m.youtube.com",
+      "music.youtube.com",
+      "youtu.be",
+      "www.youtu.be",
+      "youtube-nocookie.com",
+      "www.youtube-nocookie.com"
+    ].includes(host)) {
+      const platform =
+        host.includes("tiktok") ? "tiktok" :
+        host.includes("facebook") || host === "fb.watch" ? "facebook" :
+        host.includes("instagram") ? "instagram" : "x";
+      return {
+        host,
+        isMusic: false,
+        platform,
+        kind: "video",
+        videoId: null,
+        playlistId: null,
+        hasPlaylist: false,
+        isMix: false,
+        playlistSupported: false,
+        isPlaylistPage: false,
+        normalizedUrl: `https://${host}${parsed.pathname}${parsed.search}`
+      };
     }
 
     const isMusic = host === "music.youtube.com";
@@ -92,6 +135,7 @@
     return {
       host,
       isMusic,
+      platform: "youtube",
       kind,
       videoId,
       playlistId,

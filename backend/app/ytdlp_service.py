@@ -6,6 +6,7 @@ import shutil
 import threading
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from .config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
@@ -151,8 +152,23 @@ def _parse_concurrent_fragments() -> int:
     return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, value))
 
 
-def _build_client_fallback_profiles() -> list[dict[str, Any]]:
+def _media_platform_from_url(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"}:
+        return "youtube"
+    if host in {"tiktok.com", "www.tiktok.com", "m.tiktok.com"}:
+        return "tiktok"
+    if host in {"facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch"}:
+        return "facebook"
+    if host in {"instagram.com", "www.instagram.com"}:
+        return "instagram"
+    return "x"
+
+
+def _build_client_fallback_profiles(platform: str = "youtube") -> list[dict[str, Any]]:
     """Return ordered extractor fallback profiles, prepending YTDL_PLAYER_CLIENTS if configured."""
+    if platform != "youtube":
+        return [{"name": "default", "extractor_args": {}}]
     profiles: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, ...]] = set()
 
@@ -598,7 +614,8 @@ def resolve_format_spec(format_id: str, mode: MediaMode) -> FormatOption:
 
 def _extract_info(url: str, *, flat: bool = False, playlist_end: int | None = None) -> dict[str, Any]:
     yt_dlp = _import_ytdlp()
-    profiles = _build_client_fallback_profiles()
+    platform = _media_platform_from_url(url)
+    profiles = _build_client_fallback_profiles(platform)
     last_detail = "No metadata returned."
 
     for idx, profile in enumerate(profiles):
@@ -805,6 +822,7 @@ def probe_youtube_url(parsed: ParsedYouTubeUrl, *, include_playlist: bool = True
             exc,
             ffmpeg_available=bool(ffmpeg["available"]),
             ytdlp_outdated=bool(ytdlp_status["outdated"]),
+            platform=_media_platform_from_url(url),
         )
         raise YtdlpOperationError(code, friendly) from exc
 
@@ -828,6 +846,7 @@ def fetch_playlist_entries(
             exc,
             ffmpeg_available=bool(ffmpeg["available"]),
             ytdlp_outdated=bool(ytdlp_status["outdated"]),
+            platform=_media_platform_from_url(url),
         )
         raise YtdlpOperationError(code, friendly) from exc
     raw_entries = list(info.get("entries") or [])
@@ -949,7 +968,8 @@ def download_single_item(
             if isinstance(filepath, str) and filepath:
                 final_path_holder["final"] = Path(filepath)
 
-    profiles = _build_client_fallback_profiles()
+    platform = _media_platform_from_url(url)
+    profiles = _build_client_fallback_profiles(platform)
     info: Any = None
     last_detail = "Download failed."
     ytdlp_status = check_ytdlp()
@@ -1030,6 +1050,7 @@ def download_single_item(
                 RuntimeError(last_detail),
                 ffmpeg_available=bool(ffmpeg["available"]),
                 ytdlp_outdated=bool(ytdlp_status["outdated"]),
+                platform=_media_platform_from_url(url),
             )
             raise YtdlpOperationError(code, friendly) from exc
 

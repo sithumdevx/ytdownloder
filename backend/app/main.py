@@ -37,7 +37,7 @@ from .runtime_checks import check_ffmpeg, get_runtime_status, strip_ansi
 from .validators import (
     MIX_UNSUPPORTED_MESSAGE,
     ValidationError,
-    parse_youtube_url,
+    parse_media_url,
     resolve_safe_existing_folder,
 )
 from .ytdlp_service import (
@@ -105,9 +105,9 @@ def create_app(
             manager.stop()
 
     app = FastAPI(
-        title="Local YouTube Downloader Backend",
+        title="Downloder Backend",
         version="1.0.0",
-        description="Local-only FastAPI backend for the YouTube & YouTube Music Manifest V3 extension.",
+        description="Local-only FastAPI backend for Downloder.",
         lifespan=lifespan,
     )
     app.state.config = cfg
@@ -166,7 +166,7 @@ def create_app(
     @app.post("/probe", response_model=ProbeResponse)
     async def probe(payload: ProbeRequest) -> Any:
         try:
-            parsed = parse_youtube_url(payload.url)
+            parsed = parse_media_url(payload.url)
         except ValidationError as exc:
             return _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_URL", str(exc))
 
@@ -193,7 +193,7 @@ def create_app(
     @app.post("/download", response_model=JobState, status_code=status.HTTP_202_ACCEPTED)
     async def enqueue_download(payload: DownloadRequest) -> Any:
         try:
-            parsed = parse_youtube_url(payload.url)
+            parsed = parse_media_url(payload.url)
         except ValidationError as exc:
             return _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_URL", str(exc))
 
@@ -277,7 +277,7 @@ def create_app(
             )
             return job
 
-        if not parsed.video_url or not parsed.video_id:
+        if not parsed.video_url or (parsed.platform == "youtube" and not parsed.video_id):
             return _api_error(
                 status.HTTP_400_BAD_REQUEST,
                 "VIDEO_REQUIRED",
@@ -289,7 +289,7 @@ def create_app(
         if provided_title:
             item_title = provided_title
         else:
-            item_title = parsed.video_id
+            item_title = parsed.video_id or f"{parsed.platform.title()} media"
             try:
                 probe_data = await asyncio.to_thread(
                     probe_youtube_url,

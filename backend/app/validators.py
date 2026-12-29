@@ -19,6 +19,26 @@ ALLOWED_YOUTUBE_HOSTS = frozenset(
     }
 )
 
+ALLOWED_MEDIA_HOSTS = frozenset(
+    {
+        *ALLOWED_YOUTUBE_HOSTS,
+        "tiktok.com",
+        "www.tiktok.com",
+        "m.tiktok.com",
+        "facebook.com",
+        "www.facebook.com",
+        "m.facebook.com",
+        "fb.watch",
+        "instagram.com",
+        "www.instagram.com",
+        "x.com",
+        "www.x.com",
+        "twitter.com",
+        "www.twitter.com",
+        "mobile.twitter.com",
+    }
+)
+
 VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 PLAYLIST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{2,128}$")
 
@@ -69,6 +89,7 @@ class ParsedYouTubeUrl:
     kind: str  # "video", "playlist", or "video_in_playlist"
     video_id: str | None
     playlist_id: str | None
+    platform: str = "youtube"
 
     @property
     def has_playlist(self) -> bool:
@@ -106,8 +127,8 @@ def _clean_video_id(raw: str | None) -> str | None:
     return candidate
 
 
-def parse_youtube_url(raw_url: str) -> ParsedYouTubeUrl:
-    """Validate and parse a YouTube or YouTube Music video/playlist URL."""
+def parse_media_url(raw_url: str) -> ParsedYouTubeUrl:
+    """Validate and parse a supported YouTube, TikTok, Facebook, Instagram, or X URL."""
     if not isinstance(raw_url, str):
         raise ValidationError("URL must be a string.")
 
@@ -122,12 +143,12 @@ def parse_youtube_url(raw_url: str) -> ParsedYouTubeUrl:
     parsed = urlparse(url)
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
-        raise ValidationError("Only http and https YouTube URLs are supported.")
+        raise ValidationError("Only http and https media URLs are supported.")
 
     host = (parsed.hostname or "").lower().rstrip(".")
-    if host not in ALLOWED_YOUTUBE_HOSTS:
+    if host not in ALLOWED_MEDIA_HOSTS:
         raise ValidationError(
-            "Unsupported domain. Only youtube.com, music.youtube.com, and youtu.be URLs are allowed."
+            "Unsupported domain. Supported: YouTube, YouTube Music, TikTok, Facebook, Instagram, X, and Twitter URLs."
         )
 
     # Reject userinfo (https://user:pass@youtube.com) to avoid confusion/abuse.
@@ -137,6 +158,35 @@ def parse_youtube_url(raw_url: str) -> ParsedYouTubeUrl:
     # Reject unusual non-standard ports.
     if parsed.port not in (None, 80, 443):
         raise ValidationError("URLs with custom ports are not allowed.")
+
+    if host not in ALLOWED_YOUTUBE_HOSTS:
+        if host in ("tiktok.com", "www.tiktok.com", "m.tiktok.com"):
+            platform = "tiktok"
+        elif host in ("facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch"):
+            platform = "facebook"
+        elif host in ("instagram.com", "www.instagram.com"):
+            platform = "instagram"
+        else:
+            platform = "x"
+
+        normalized_url = urlunparse(
+            ("https", host, parsed.path or "/", "", parsed.query, "")
+        )
+        if parsed.path == "" or parsed.path == "/":
+            raise ValidationError("This URL does not contain a media post or video path.")
+
+        return ParsedYouTubeUrl(
+            original_url=url,
+            normalized_url=normalized_url,
+            video_url=normalized_url,
+            playlist_url=None,
+            host=host,
+            is_music=False,
+            kind="video",
+            video_id=None,
+            playlist_id=None,
+            platform=platform,
+        )
 
     is_music = host == "music.youtube.com"
     canonical_host = "music.youtube.com" if is_music else "www.youtube.com"
@@ -207,7 +257,16 @@ def parse_youtube_url(raw_url: str) -> ParsedYouTubeUrl:
         kind=kind,
         video_id=video_id,
         playlist_id=playlist_id,
+        platform="youtube",
     )
+
+
+def parse_youtube_url(raw_url: str) -> ParsedYouTubeUrl:
+    """Backward-compatible YouTube-only parser."""
+    parsed = parse_media_url(raw_url)
+    if parsed.platform != "youtube":
+        raise ValidationError("This URL is not a YouTube or YouTube Music URL.")
+    return parsed
 
 
 def sanitize_filename(

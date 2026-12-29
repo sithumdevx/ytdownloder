@@ -264,10 +264,17 @@ def classify_ytdlp_error_with_code(
     *,
     ffmpeg_available: bool,
     ytdlp_outdated: bool | None = None,
+    platform: str = "youtube",
 ) -> tuple[str, str]:
     """Translate common yt-dlp/ffmpeg exceptions into a stable (error_code, message) pair."""
     raw = strip_ansi(str(err))
     lower = raw.lower()
+    platform_name = {
+        "tiktok": "TikTok",
+        "facebook": "Facebook",
+        "instagram": "Instagram",
+        "x": "X",
+    }.get(platform, "YouTube")
 
     if "ffmpeg" in lower and ("not installed" in lower or "not found" in lower or "ffprobe" in lower):
         return (
@@ -280,16 +287,19 @@ def classify_ytdlp_error_with_code(
         if outdated:
             return (
                 "HTTP_403_FORBIDDEN",
-                "YouTube rejected the media stream with HTTP 403 Forbidden after trying fallback player clients. "
-                "Your installed yt-dlp version is outdated — run `python -m pip install -U yt-dlp` and restart "
-                f"the backend. Details: {raw[:240]}",
+                f"{platform_name} rejected the media stream with HTTP 403 Forbidden."
+                + (" after trying fallback player clients." if platform == "youtube" else "")
+                + " Your installed yt-dlp version is outdated — run `python -m pip install -U yt-dlp` "
+                f"and restart the backend. Details: {raw[:240]}",
             )
         return (
             "HTTP_403_FORBIDDEN",
-            "YouTube rejected the media stream with HTTP 403 Forbidden after trying fallback player clients. "
-            "Your yt-dlp installation is already up to date; this is typically a temporary CDN restriction, "
-            "rate limit, or format-specific denial. Try again later, pick another quality option, or configure "
-            f"cookies via YTDL_COOKIES_FILE / YTDL_COOKIES_FROM_BROWSER if needed. Details: {raw[:240]}",
+            f"{platform_name} rejected the media stream with HTTP 403 Forbidden."
+            + (" after trying fallback player clients." if platform == "youtube" else "")
+            + " "
+            + "Your yt-dlp installation is already up to date; this is typically a temporary CDN restriction, "
+            + "rate limit, or format-specific denial. Try again later, pick another quality option, or configure "
+            + f"cookies via YTDL_COOKIES_FILE / YTDL_COOKIES_FROM_BROWSER if needed. Details: {raw[:240]}",
         )
     if (
         "nsig" in lower
@@ -306,15 +316,28 @@ def classify_ytdlp_error_with_code(
     if "sign in to confirm" in lower or "not a bot" in lower:
         return (
             "BOT_CHECK",
-            "YouTube requested interactive verification for this URL. "
+            f"{platform_name} requested interactive verification for this URL. "
             "This local downloader does not bypass bot checks or CAPTCHAs; try again later.",
+        )
+    if (
+        "login required" in lower
+        or "log in" in lower
+        or "authentication required" in lower
+        or "sign in" in lower
+        or "authorization required" in lower
+        or "cookies" in lower
+    ):
+        return (
+            "AUTH_REQUIRED",
+            "This media requires account authentication or an available browser session. "
+            "Configure YTDL_COOKIES_FILE or YTDL_COOKIES_FROM_BROWSER and retry.",
         )
     if "members-only" in lower or "members only" in lower or "join this channel" in lower:
         return ("UNAVAILABLE", "This video is members-only and cannot be downloaded.")
     if "drm" in lower or "protected" in lower:
         return ("DRM_PROTECTED", "This media appears to be DRM-protected and cannot be downloaded.")
-    if "private video" in lower:
-        return ("UNAVAILABLE", "This video is private and cannot be downloaded.")
+    if "private" in lower:
+        return ("UNAVAILABLE", "This media is private or restricted to authorized viewers.")
     if "video unavailable" in lower or "has been removed" in lower:
         return ("UNAVAILABLE", "This video is unavailable or has been removed.")
     if not ffmpeg_available and ("merging" in lower or "postprocessing" in lower):
@@ -331,11 +354,13 @@ def classify_ytdlp_error(
     *,
     ffmpeg_available: bool,
     ytdlp_outdated: bool | None = None,
+    platform: str = "youtube",
 ) -> str:
     """Translate common yt-dlp/ffmpeg exceptions into clear, actionable messages."""
     _, message = classify_ytdlp_error_with_code(
         err,
         ffmpeg_available=ffmpeg_available,
         ytdlp_outdated=ytdlp_outdated,
+        platform=platform,
     )
     return message
