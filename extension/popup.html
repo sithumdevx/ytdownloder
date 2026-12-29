@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local YouTube Downloader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">↓</div>
+        <div>
+          <h1 class="title">YT Downloader</h1>
+          <div class="subtitle" id="backend-meta">Checking local backend…</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="status-pill status-offline" id="backend-status">Offline</span>
+        <button class="icon-btn" id="settings-toggle" type="button" title="Settings" aria-expanded="false">⚙</button>
+      </div>
+    </header>
+
+    <section class="runtime-banner hidden" id="runtime-warnings" aria-live="polite"></section>
+    <section class="error-banner hidden" id="error-banner" role="alert" aria-live="assertive">
+      <div class="error-banner-text" id="error-banner-text"></div>
+      <button class="banner-dismiss" id="error-banner-close" type="button" aria-label="Dismiss error">×</button>
+    </section>
+
+    <section class="settings-panel hidden" id="settings-panel">
+      <div class="settings-row">
+        <label for="output-dir-input">Output folder</label>
+        <input id="output-dir-input" type="text" placeholder="C:\Users\...\Downloads\YouTubeDownloader" />
+      </div>
+      <div class="settings-row settings-inline">
+        <label for="concurrency-input">Concurrent downloads</label>
+        <input id="concurrency-input" type="number" min="1" max="6" value="2" />
+      </div>
+      <div class="settings-actions">
+        <button class="btn btn-primary" id="save-settings-btn" type="button">Save Settings</button>
+      </div>
+    </section>
+
+    <section class="folder-bar">
+      <button class="btn btn-secondary" id="open-folder-btn" type="button">Open Folder</button>
+      <button class="btn btn-secondary" id="copy-folder-btn" type="button">Copy Path</button>
+      <button class="btn btn-ghost" id="clear-done-btn" type="button">Clear Done</button>
+    </section>
+
+    <section class="summary-card">
+      <div class="summary-stats">
+        <span><strong id="stat-active">0</strong> active</span>
+        <span><strong id="stat-queued">0</strong> queued</span>
+        <span><strong id="stat-done">0</strong> done</span>
+        <span><strong id="stat-error">0</strong> failed</span>
+        <span class="summary-pct" id="overall-pct">0%</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="overall-bar" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <nav class="filter-tabs" role="tablist" aria-label="Filter jobs">
+      <button class="filter-tab active" data-filter="all" type="button">All</button>
+      <button class="filter-tab" data-filter="active" type="button">Active</button>
+      <button class="filter-tab" data-filter="done" type="button">Done</button>
+      <button class="filter-tab" data-filter="error" type="button">Failed</button>
+    </nav>
+
+    <main class="job-list" id="job-list" aria-live="polite">
+      <div class="empty-state">
+        <div class="empty-title">No downloads yet</div>
+        <p class="empty-text">Open a YouTube or YouTube Music video/playlist and click <strong>Download</strong>.</p>
+      </div>
+    </main>
+
+    <footer class="toast hidden" id="toast" role="status"></footer>
+  </div>
+
+  <script src="shared/url-utils.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
