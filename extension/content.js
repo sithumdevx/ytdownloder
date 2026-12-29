@@ -194,6 +194,9 @@
 
     const btn = el("button", "ytdl-trigger-btn");
     btn.type = "button";
+    if (context.isMusic) {
+      root.classList.add("ytdl-music");
+    }
     btn.setAttribute("aria-haspopup", "dialog");
     btn.setAttribute("aria-expanded", "false");
     btn.setAttribute("title", "Download via local backend (yt-dlp + ffmpeg)");
@@ -688,27 +691,49 @@
     container.appendChild(bar);
   }
 
+  function getFormatContainerLabel(opt) {
+    const raw = (opt && opt.container ? String(opt.container) : "").trim().toUpperCase();
+    if (raw) return raw;
+    if (opt && opt.mode === "audio") return "AUDIO";
+    return "MP4";
+  }
+
   function renderFormatRow(opt, probe, anchorBtn) {
     const row = el("button", "ytdl-format-row");
     row.type = "button";
     row.setAttribute("data-format-id", opt.id);
     row.disabled = state.busyFormatId !== null;
 
+    const containerLabel = getFormatContainerLabel(opt);
+    const containerKey = containerLabel.toLowerCase().replace(/[^a-z0-9]/g, "");
+
     const left = el("div", "ytdl-format-left");
     const labelLine = el("div", "ytdl-format-label-line");
+    labelLine.appendChild(
+      el("span", `ytdl-fmt-badge ytdl-fmt-${containerKey || "default"}`, containerLabel)
+    );
     labelLine.appendChild(el("span", "ytdl-format-label", opt.label));
+    left.appendChild(labelLine);
+
+    const metaLine = el("div", "ytdl-format-meta");
+    if (opt.codec_hint) {
+      metaLine.appendChild(el("span", "ytdl-meta-tag", String(opt.codec_hint).toUpperCase()));
+    }
+    if (opt.audio_bitrate_kbps) {
+      metaLine.appendChild(el("span", "ytdl-meta-tag", `${opt.audio_bitrate_kbps} kbps`));
+    } else if (opt.fps && Number(opt.fps) >= 50) {
+      metaLine.appendChild(el("span", "ytdl-meta-tag", `${Math.round(Number(opt.fps))} fps`));
+    }
     if (opt.requires_ffmpeg) {
       const badge = el(
         "span",
         probe.ffmpeg_available ? "ytdl-chip ytdl-chip-ok" : "ytdl-chip ytdl-chip-warn",
-        probe.ffmpeg_available ? "ffmpeg" : "needs ffmpeg"
+        probe.ffmpeg_available ? "ffmpeg ready" : "needs ffmpeg"
       );
-      labelLine.appendChild(badge);
+      metaLine.appendChild(badge);
     }
-    left.appendChild(labelLine);
-
-    if (opt.codec_hint) {
-      left.appendChild(el("div", "ytdl-format-sub", opt.codec_hint.toUpperCase()));
+    if (metaLine.firstChild) {
+      left.appendChild(metaLine);
     }
 
     const right = el("div", "ytdl-format-right");
@@ -862,12 +887,16 @@
     }
 
     const tabs = el("div", "ytdl-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Format category");
     const videoTab = el(
       "button",
       `ytdl-tab${state.activeTab === "video" ? " ytdl-tab-active" : ""}`,
       "Video"
     );
     videoTab.type = "button";
+    videoTab.setAttribute("role", "tab");
+    videoTab.setAttribute("aria-selected", String(state.activeTab === "video"));
     videoTab.addEventListener("click", () => {
       state.activeTab = "video";
       renderProbeResult(pop, probe, anchorBtn);
@@ -879,6 +908,8 @@
       "Audio (MP3 / M4A)"
     );
     audioTab.type = "button";
+    audioTab.setAttribute("role", "tab");
+    audioTab.setAttribute("aria-selected", String(state.activeTab === "audio"));
     audioTab.addEventListener("click", () => {
       state.activeTab = "audio";
       renderProbeResult(pop, probe, anchorBtn);
@@ -900,13 +931,19 @@
     body.appendChild(list);
 
     const footer = el("div", "ytdl-pop-footer");
-    footer.appendChild(
+    footer.appendChild(el("span", "ytdl-status-pill ytdl-status-online", "Online"));
+    const footerMeta = el("div", "ytdl-pop-footer-meta");
+    footerMeta.appendChild(
       el(
         "span",
-        "ytdl-muted",
-        `yt-dlp ${probe.yt_dlp_version || "?"} · ffmpeg ${probe.ffmpeg_available ? "ready" : "missing"}`
+        `ytdl-status-pill ${probe.ffmpeg_available ? "ytdl-status-online" : "ytdl-status-warn"}`,
+        probe.ffmpeg_available ? "ffmpeg ready" : "ffmpeg missing"
       )
     );
+    if (probe.yt_dlp_version) {
+      footerMeta.appendChild(el("span", "ytdl-footer-ver", `yt-dlp ${probe.yt_dlp_version}`));
+    }
+    footer.appendChild(footerMeta);
     pop.appendChild(body);
     pop.appendChild(footer);
     positionPopover(pop, anchorBtn);

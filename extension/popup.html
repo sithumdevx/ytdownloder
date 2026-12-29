@@ -10,17 +10,29 @@
   <div class="app">
     <header class="header">
       <div class="brand">
-        <div class="logo" aria-hidden="true">↓</div>
-        <div>
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5" />
+            <path d="M5 18v1a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1" />
+          </svg>
+        </div>
+        <div class="brand-copy">
           <h1 class="title">YT Downloader</h1>
           <div class="subtitle" id="backend-meta">Checking local backend…</div>
         </div>
       </div>
       <div class="header-actions">
         <span class="status-pill status-offline" id="backend-status">Offline</span>
-        <button class="icon-btn" id="settings-toggle" type="button" title="Settings" aria-expanded="false">⚙</button>
+        <button class="icon-btn" id="settings-toggle" type="button" title="Settings" aria-label="Toggle settings" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+        </button>
       </div>
     </header>
+
+    <div class="runtime-chips hidden" id="runtime-chips" aria-live="polite"></div>
 
     <section class="offline-card hidden" id="offline-card" role="region" aria-label="Local helper offline">
       <div class="offline-card-head">
@@ -65,30 +77,45 @@
       </div>
     </section>
 
-    <section class="folder-bar">
+    <section class="summary-card" aria-label="Queue summary">
+      <div class="kpi-strip">
+        <div class="kpi-cell kpi-active">
+          <span class="kpi-value" id="stat-active">0</span>
+          <span class="kpi-label">Active</span>
+        </div>
+        <div class="kpi-cell kpi-queued">
+          <span class="kpi-value" id="stat-queued">0</span>
+          <span class="kpi-label">Queued</span>
+        </div>
+        <div class="kpi-cell kpi-done">
+          <span class="kpi-value" id="stat-done">0</span>
+          <span class="kpi-label">Done</span>
+        </div>
+        <div class="kpi-cell kpi-error">
+          <span class="kpi-value" id="stat-error">0</span>
+          <span class="kpi-label">Failed</span>
+        </div>
+        <div class="kpi-pct-wrap">
+          <span class="summary-pct" id="overall-pct">0%</span>
+          <span class="kpi-label">Total</span>
+        </div>
+      </div>
+      <div class="progress-track progress-track-lg">
+        <div class="progress-fill" id="overall-bar" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <section class="folder-bar" aria-label="Quick actions">
       <button class="btn btn-secondary" id="open-folder-btn" type="button">Open Folder</button>
       <button class="btn btn-secondary" id="copy-folder-btn" type="button">Copy Path</button>
       <button class="btn btn-ghost" id="clear-done-btn" type="button">Clear Done</button>
     </section>
 
-    <section class="summary-card">
-      <div class="summary-stats">
-        <span><strong id="stat-active">0</strong> active</span>
-        <span><strong id="stat-queued">0</strong> queued</span>
-        <span><strong id="stat-done">0</strong> done</span>
-        <span><strong id="stat-error">0</strong> failed</span>
-        <span class="summary-pct" id="overall-pct">0%</span>
-      </div>
-      <div class="progress-track">
-        <div class="progress-fill" id="overall-bar" style="width: 0%"></div>
-      </div>
-    </section>
-
     <nav class="filter-tabs" role="tablist" aria-label="Filter jobs">
-      <button class="filter-tab active" data-filter="all" type="button">All</button>
-      <button class="filter-tab" data-filter="active" type="button">Active</button>
-      <button class="filter-tab" data-filter="done" type="button">Done</button>
-      <button class="filter-tab" data-filter="error" type="button">Failed</button>
+      <button class="filter-tab active" data-filter="all" type="button" role="tab" aria-selected="true">All</button>
+      <button class="filter-tab" data-filter="active" type="button" role="tab" aria-selected="false">Active</button>
+      <button class="filter-tab" data-filter="done" type="button" role="tab" aria-selected="false">Done</button>
+      <button class="filter-tab" data-filter="error" type="button" role="tab" aria-selected="false">Failed</button>
     </nav>
 
     <main class="job-list" id="job-list" aria-live="polite">

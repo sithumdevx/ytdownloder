@@ -844,6 +844,14 @@ test("content.js never wraps history.replaceState, never touches player APIs, an
       this.children.push(child);
       return child;
     }
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = this.children.indexOf(ref);
+      if (idx >= 0) this.children.splice(idx, 0, child);
+      else this.children.unshift(child);
+      return child;
+    }
     removeChild(child) {
       const idx = this.children.indexOf(child);
       if (idx >= 0) { this.children.splice(idx, 1); child.parentNode = null; }
@@ -1362,6 +1370,14 @@ test("content.js renders offline card on BACKEND_OFFLINE and wakes backend via S
       this.children.push(child);
       return child;
     }
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = this.children.indexOf(ref);
+      if (idx >= 0) this.children.splice(idx, 0, child);
+      else this.children.unshift(child);
+      return child;
+    }
     removeChild(child) {
       const idx = this.children.indexOf(child);
       if (idx >= 0) { this.children.splice(idx, 1); child.parentNode = null; }
@@ -1505,4 +1521,362 @@ test("content.js renders offline card on BACKEND_OFFLINE and wakes backend via S
   assert.equal(startBackendCalls, 1);
   assert.equal(probeCalls, 2, "should automatically re-probe after backend wakes up");
   assert.ok(body.querySelector(".ytdl-format-row"), "format list should render after recovery");
+});
+
+test("popup.js renders runtime chips, filter counts, Show Done shortcut, and failed status label", async () => {
+  class MockEl {
+    constructor(tag, id = "") {
+      this.tagName = String(tag || "div").toUpperCase();
+      this.id = id;
+      this.className = "";
+      this.textContent = "";
+      this.value = "";
+      this.style = {};
+      this.children = [];
+      this.parentNode = null;
+      this.attrs = new Map();
+      this._listeners = new Map();
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => cls.forEach((c) => this.classList._set.add(c)),
+        remove: (...cls) => cls.forEach((c) => this.classList._set.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) {
+            if (this.classList._set.has(c)) this.classList._set.delete(c);
+            else this.classList._set.add(c);
+          } else if (force) this.classList._set.add(c);
+          else this.classList._set.delete(c);
+        },
+        contains: (c) => this.classList._set.has(c)
+      };
+    }
+    get firstChild() { return this.children[0] || null; }
+    appendChild(ch) { ch.parentNode = this; this.children.push(ch); return ch; }
+    removeChild(ch) {
+      const idx = this.children.indexOf(ch);
+      if (idx >= 0) { this.children.splice(idx, 1); ch.parentNode = null; }
+      return ch;
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    addEventListener(name, fn) {
+      const arr = this._listeners.get(name) || [];
+      arr.push(fn);
+      this._listeners.set(name, arr);
+    }
+    async click() {
+      for (const fn of this._listeners.get("click") || []) await fn({});
+    }
+    allText() {
+      return [this.textContent, ...this.children.map((c) => c.allText())].join(" ");
+    }
+    findByClass(cls) {
+      const hits = [];
+      const walk = (n) => {
+        if ((n.className || "").split(/\s+/).includes(cls)) hits.push(n);
+        for (const c of n.children) walk(c);
+      };
+      walk(this);
+      return hits;
+    }
+  }
+
+  const byId = new Map();
+  for (const id of [
+    "backend-status", "backend-meta", "runtime-chips", "offline-card",
+    "offline-status-text", "start-helper-btn", "recheck-health-btn",
+    "setup-command-code", "copy-setup-cmd-btn", "runtime-warnings",
+    "error-banner", "error-banner-text", "error-banner-close",
+    "settings-toggle", "settings-panel", "output-dir-input",
+    "concurrency-input", "save-settings-btn", "open-folder-btn",
+    "copy-folder-btn", "clear-done-btn", "stat-active", "stat-queued",
+    "stat-done", "stat-error", "overall-pct", "overall-bar", "job-list", "toast"
+  ]) {
+    byId.set(id, new MockEl("div", id));
+  }
+
+  const filterTabs = ["all", "active", "done", "error"].map((filter) => {
+    const t = new MockEl("button");
+    t.setAttribute("data-filter", filter);
+    if (filter === "all") t.classList.add("active");
+    return t;
+  });
+
+  const snapshot = {
+    jobs: [
+      {
+        job_id: "done-1",
+        title: "Finished Track",
+        is_playlist: false,
+        format_label: "MP3 · 320 kbps",
+        output_dir: "C:\\Downloads",
+        status: "done",
+        progress: 100,
+        total_items: 1,
+        done_items: 1,
+        error_items: 0,
+        cancelled_items: 0,
+        items: [{ item_id: "i1", index: 1, title: "Finished Track", status: "done", progress: 100 }]
+      }
+    ],
+    summary: { active_items: 0, queued_items: 0, done_items: 1, error_items: 0, overall_progress: 100 },
+    config: { output_dir: "C:\\Downloads", max_concurrency: 2 }
+  };
+
+  const context = {
+    globalThis: null,
+    YTDLUrlUtils: utils,
+    document: {
+      getElementById: (id) => byId.get(id) || null,
+      createElement: (tag) => new MockEl(tag),
+      querySelectorAll: (sel) => (sel === ".filter-tab" ? filterTabs : [])
+    },
+    window: { addEventListener() {} },
+    EventSource: class { addEventListener() {} close() {} },
+    chrome: {
+      runtime: {
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          if (msg.type === "CHECK_HEALTH") {
+            cb({
+              ok: true,
+              data: {
+                status: "ok",
+                runtime: { ready: true, warnings: [], yt_dlp: { version: "2026.12.12", available: true }, ffmpeg: { available: true } },
+                config: snapshot.config
+              }
+            });
+          } else if (msg.type === "GET_JOBS") {
+            cb({ ok: true, data: snapshot });
+          } else {
+            cb({ ok: true, data: {} });
+          }
+        }
+      }
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    console: { info() {}, error() {}, warn() {}, log() {} }
+  };
+  context.globalThis = context;
+
+  const popupCode = fs.readFileSync(path.join(__dirname, "..", "popup.js"), "utf8");
+  vm.runInNewContext(popupCode, context);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.match(byId.get("runtime-chips").allText(), /ffmpeg ready/);
+  assert.equal(filterTabs[0].textContent, "All (1)");
+  assert.equal(filterTabs[2].textContent, "Done (1)");
+  assert.match(byId.get("job-list").allText(), /Open Folder/);
+
+  // Switch to Failed tab with zero failures -> empty state offers "Show Done" shortcut
+  await filterTabs[3].click();
+  const shortcutBtns = byId.get("job-list").findByClass("empty-shortcut-btn");
+  assert.equal(shortcutBtns.length, 1);
+  assert.equal(shortcutBtns[0].textContent, "Show Done");
+
+  await shortcutBtns[0].click();
+  assert.equal(filterTabs[2].classList.contains("active"), true);
+  assert.equal(filterTabs[2].getAttribute("aria-selected"), "true");
+  assert.match(byId.get("job-list").allText(), /Finished Track/);
+});
+
+test("content.js renders format badges, bitrate tags, sticky footer pills, and accessible tabs", async () => {
+  class MockNode {
+    constructor(tagName) {
+      this.tagName = String(tagName || "div").toUpperCase();
+      this.id = "";
+      this.className = "";
+      this.textContent = "";
+      this.children = [];
+      this.parentNode = null;
+      this.attrs = new Map();
+      this.style = {};
+      this.disabled = false;
+      this.nodeType = 1;
+      this.isConnected = true;
+      this._listeners = new Map();
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => cls.forEach((c) => this.classList._set.add(c)),
+        remove: (...cls) => cls.forEach((c) => this.classList._set.delete(c)),
+        toggle: (c, force) => {
+          if (force) this.classList._set.add(c);
+          else this.classList._set.delete(c);
+        },
+        contains: (c) => this.classList._set.has(c)
+      };
+    }
+    get parentElement() { return this.parentNode; }
+    get firstChild() { return this.children[0] || null; }
+    get nextSibling() { return null; }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = this.children.indexOf(ref);
+      if (idx >= 0) this.children.splice(idx, 0, child);
+      else this.children.unshift(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) { this.children.splice(idx, 1); child.parentNode = null; }
+      return child;
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    hasAttribute(k) { return this.attrs.has(k); }
+    addEventListener(name, fn) {
+      const arr = this._listeners.get(name) || [];
+      arr.push(fn);
+      this._listeners.set(name, arr);
+    }
+    async click() {
+      const evt = { target: this, preventDefault() {}, stopPropagation() {} };
+      for (const fn of this._listeners.get("click") || []) await fn(evt);
+    }
+    contains(other) { return other === this || this.children.some((c) => c.contains && c.contains(other)); }
+    getBoundingClientRect() { return { left: 100, bottom: 200, top: 164, width: 110, height: 36 }; }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        if (
+          (sel === "#ytdl-local-btn-root" && node.id === "ytdl-local-btn-root") ||
+          (sel === "#ytdl-local-popover" && node.id === "ytdl-local-popover") ||
+          (sel.startsWith(".") && (node.className || "").split(/\s+/).includes(sel.slice(1))) ||
+          (sel === "ytmusic-player-bar .right-controls-buttons" && node.id === "music-right-controls")
+        ) {
+          out.push(node);
+        }
+        for (const ch of node.children) walk(ch);
+      };
+      walk(this);
+      return out;
+    }
+    allText() {
+      return [this.textContent, ...this.children.map((c) => c.allText())].join(" ");
+    }
+  }
+
+  const body = new MockNode("body");
+  const musicBar = new MockNode("div");
+  musicBar.id = "music-right-controls";
+  body.appendChild(musicBar);
+
+  const htmlEl = new MockNode("html");
+  htmlEl.setAttribute("dark", "");
+
+  const context = {
+    globalThis: null,
+    window: { innerWidth: 1280, innerHeight: 720, addEventListener() {}, dispatchEvent() {} },
+    document: {
+      body,
+      documentElement: htmlEl,
+      createElement: (tag) => new MockNode(tag),
+      createElementNS: (_ns, tag) => new MockNode(tag),
+      getElementById: (id) => {
+        const walk = (n) => {
+          if (n.id === id) return n;
+          for (const c of n.children) { const hit = walk(c); if (hit) return hit; }
+          return null;
+        };
+        return walk(body);
+      },
+      querySelector: (sel) => body.querySelector(sel),
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      addEventListener() {},
+      removeEventListener() {}
+    },
+    location: { href: "https://music.youtube.com/watch?v=abcDEF12345", hostname: "music.youtube.com" },
+    history: { pushState() {}, replaceState() {} },
+    Event: class Event { constructor(type) { this.type = type; } },
+    MutationObserver: class { observe() {} disconnect() {} },
+    chrome: {
+      runtime: {
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          if (msg.type === "PROBE_URL") {
+            cb({
+              ok: true,
+              data: {
+                normalized_url: "https://music.youtube.com/watch?v=abcDEF12345",
+                kind: "video",
+                is_music: true,
+                title: "Night Drive",
+                has_playlist: false,
+                video_options: [],
+                audio_options: [
+                  {
+                    id: "audio-mp3-320",
+                    mode: "audio",
+                    label: "MP3 · High",
+                    container: "mp3",
+                    audio_bitrate_kbps: 320,
+                    codec_hint: "mp3",
+                    requires_ffmpeg: true,
+                    estimated_size_bytes: 8 * 1024 * 1024,
+                    size_is_estimated: true
+                  }
+                ],
+                warnings: [],
+                ffmpeg_available: true,
+                yt_dlp_version: "2026.12.12"
+              }
+            });
+            return;
+          }
+          cb({ ok: true, data: {} });
+        }
+      }
+    },
+    YTDLUrlUtils: utils,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    console: { info() {}, error() {}, warn() {}, log() {} }
+  };
+  context.globalThis = context;
+
+  const contentCode = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
+  vm.runInNewContext(contentCode, context);
+
+  assert.equal(body.querySelector("#ytdl-local-btn-root").classList.contains("ytdl-music"), true);
+
+  await body.querySelector(".ytdl-trigger-btn").click();
+  await new Promise((r) => setImmediate(r));
+
+  const tabs = body.querySelector(".ytdl-tabs");
+  assert.equal(tabs.getAttribute("role"), "tablist");
+  const fmtBadge = body.querySelector(".ytdl-fmt-badge");
+  assert.equal(fmtBadge.textContent, "MP3");
+  assert.match(body.querySelector(".ytdl-format-meta").allText(), /320 kbps/);
+  assert.match(body.querySelector(".ytdl-format-meta").allText(), /ffmpeg ready/);
+  assert.match(body.querySelector(".ytdl-pop-footer").allText(), /Online/);
+  assert.match(body.querySelector(".ytdl-pop-footer").allText(), /ffmpeg ready/);
+});
+
+test("extension JS files contain zero unsafe DOM/eval sinks", () => {
+  const files = [
+    "shared/url-utils.js",
+    "background.js",
+    "content.js",
+    "popup.js"
+  ];
+  const forbidden = /\b(innerHTML|outerHTML|document\.write)\b|\beval\s*\(/;
+  for (const rel of files) {
+    const full = path.join(__dirname, "..", rel);
+    const src = fs.readFileSync(full, "utf8");
+    assert.doesNotMatch(src, forbidden, `${rel} must not use unsafe DOM/eval sinks`);
+  }
 });

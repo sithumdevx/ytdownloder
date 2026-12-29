@@ -21,6 +21,7 @@
   const els = {
     backendStatus: document.getElementById("backend-status"),
     backendMeta: document.getElementById("backend-meta"),
+    runtimeChips: document.getElementById("runtime-chips"),
     offlineCard: document.getElementById("offline-card"),
     offlineStatusText: document.getElementById("offline-status-text"),
     startHelperBtn: document.getElementById("start-helper-btn"),
@@ -205,6 +206,33 @@
     showToast(detail, true);
   }
 
+  function formatStatusLabel(status) {
+    if (status === "error") return "failed";
+    return status || "queued";
+  }
+
+  function renderRuntimeChips(ytdlp, ffmpeg) {
+    if (!els.runtimeChips) return;
+    clearChildren(els.runtimeChips);
+    const ytdlpOk = Boolean(ytdlp && ytdlp.available !== false && ytdlp.version);
+    const ffmpegOk = Boolean(ffmpeg && ffmpeg.available);
+    els.runtimeChips.appendChild(
+      el(
+        "span",
+        `runtime-chip ${ytdlpOk && !ytdlp.outdated ? "runtime-chip-ok" : "runtime-chip-warn"}`,
+        ytdlpOk ? `yt-dlp ${ytdlp.version}` : "yt-dlp missing"
+      )
+    );
+    els.runtimeChips.appendChild(
+      el(
+        "span",
+        `runtime-chip ${ffmpegOk ? "runtime-chip-ok" : "runtime-chip-warn"}`,
+        ffmpegOk ? "ffmpeg ready" : "ffmpeg missing"
+      )
+    );
+    els.runtimeChips.classList.remove("hidden");
+  }
+
   function renderHealth(healthResp) {
     clearChildren(els.runtimeWarnings);
 
@@ -212,6 +240,10 @@
       els.backendStatus.textContent = "Offline";
       els.backendStatus.className = "status-pill status-offline";
       els.backendMeta.textContent = "127.0.0.1:8765 not responding";
+      if (els.runtimeChips) {
+        clearChildren(els.runtimeChips);
+        els.runtimeChips.classList.add("hidden");
+      }
       if (els.offlineCard) {
         els.offlineCard.classList.remove("hidden");
         if (!state.startingHelper) {
@@ -250,8 +282,8 @@
       els.backendStatus.className = "status-pill status-degraded";
     }
 
-    els.backendMeta.textContent =
-      `yt-dlp ${ytdlp.version || "missing"} · ffmpeg ${ffmpeg.available ? "ready" : "missing"}`;
+    els.backendMeta.textContent = "Local helper · 127.0.0.1:8765";
+    renderRuntimeChips(ytdlp, ffmpeg);
 
     if (warnings.length > 0) {
       els.runtimeWarnings.classList.remove("hidden");
@@ -378,7 +410,7 @@
     const row = el("div", "item-row");
     const top = el("div", "item-top");
     top.appendChild(el("span", "item-name", `${item.index}. ${item.title}`));
-    top.appendChild(el("span", `badge badge-${item.status}`, item.status));
+    top.appendChild(el("span", `badge badge-${item.status}`, formatStatusLabel(item.status)));
     row.appendChild(top);
 
     const track = el("div", "progress-track");
@@ -391,6 +423,8 @@
           ? " merging"
           : item.status === "error"
           ? " error"
+          : item.status === "cancelled"
+          ? " cancelled"
           : ""
       }`
     );
@@ -399,18 +433,20 @@
     row.appendChild(track);
 
     const sub = el("div", "item-sub");
-    const infoParts = [`${Math.round(item.progress || 0)}%`];
+    const infoParts = [item.status, `${Math.round(item.progress || 0)}%`];
     if (item.status === "downloading") {
       const sp = utils.formatSpeed(item.speed_bps);
       const eta = utils.formatEta(item.eta_seconds);
       if (sp) infoParts.push(sp);
       if (eta) infoParts.push(eta);
     } else if (item.status === "merging") {
-      infoParts.push("Merging with ffmpeg…");
-    } else if (item.status === "done") {
+      infoParts.push("ffmpeg");
+    } else if (item.status === "done" && item.sanitized_name) {
       infoParts.push(item.sanitized_name);
+    } else if (item.status === "queued") {
+      infoParts.push("waiting");
     }
-    sub.appendChild(el("span", null, infoParts.join(" · ")));
+    sub.appendChild(el("span", "item-sub-meta", infoParts.join(" · ")));
 
     const ctrl = el("div", "job-actions");
     if (["queued", "downloading", "merging"].includes(item.status)) {
@@ -432,7 +468,7 @@
       });
       ctrl.appendChild(cancelBtn);
     } else if (item.status === "error" || item.status === "cancelled") {
-      const retryBtn = el("button", "mini-btn", "Retry");
+      const retryBtn = el("button", "mini-btn mini-btn-accent", "Retry");
       retryBtn.type = "button";
       retryBtn.addEventListener("click", async () => {
         const resp = await sendMessage({
@@ -460,24 +496,88 @@
     return row;
   }
 
+  function setFilterTab(nextFilter) {
+    state.filter = nextFilter;
+    for (const b of document.querySelectorAll(".filter-tab")) {
+      const isActive = (b.getAttribute("data-filter") || "all") === nextFilter;
+      b.classList.toggle("active", isActive);
+      b.setAttribute("aria-selected", String(isActive));
+    }
+    renderJobs();
+  }
+
+  function updateFilterTabCounts() {
+    const counts = {
+      all: state.jobs.length,
+      active: state.jobs.filter((j) => ["queued", "downloading", "merging"].includes(j.status)).length,
+      done: state.jobs.filter((j) => j.status === "done").length,
+      error: state.jobs.filter((j) => ["error", "partial", "cancelled"].includes(j.status)).length
+    };
+    const labels = { all: "All", active: "Active", done: "Done", error: "Failed" };
+    for (const b of document.querySelectorAll(".filter-tab")) {
+      const key = b.getAttribute("data-filter") || "all";
+      const base = labels[key] || key;
+      const count = counts[key] || 0;
+      b.textContent = count > 0 ? `${base} (${count})` : base;
+    }
+  }
+
+  function getActiveJobSpeedLabel(job) {
+    if (!Array.isArray(job.items)) return "";
+    const activeItem = job.items.find((i) => i.status === "downloading");
+    if (activeItem) {
+      const parts = [];
+      const sp = utils.formatSpeed(activeItem.speed_bps);
+      const eta = utils.formatEta(activeItem.eta_seconds);
+      if (sp) parts.push(sp);
+      if (eta) parts.push(eta);
+      return parts.join(" · ");
+    }
+    if (job.status === "merging") return "Merging with ffmpeg…";
+    if (job.status === "queued") return "Queued";
+    return "";
+  }
+
   function renderJobs() {
+    updateFilterTabCounts();
     clearChildren(els.jobList);
     const filtered = state.jobs.filter(matchesFilter);
 
     if (filtered.length === 0) {
       const empty = el("div", "empty-state");
-      empty.appendChild(
-        el("div", "empty-title", state.jobs.length === 0 ? "No downloads yet" : "No matching jobs")
-      );
-      empty.appendChild(
-        el(
-          "p",
-          "empty-text",
-          state.jobs.length === 0
-            ? "Open a YouTube or YouTube Music video/playlist and click Download."
-            : "Switch filter tabs to see other queue items."
-        )
-      );
+      const hasDone = state.jobs.some((j) => j.status === "done");
+      const emptyTitle =
+        state.jobs.length === 0
+          ? "No downloads yet"
+          : state.filter === "error"
+          ? "No failed jobs"
+          : state.filter === "active"
+          ? "No active downloads"
+          : "No matching jobs";
+      const emptyCopy =
+        state.jobs.length === 0
+          ? "Open a YouTube or YouTube Music video/playlist and click Download."
+          : hasDone && state.filter !== "done"
+          ? "Completed downloads are ready in the Done tab."
+          : "Switch filter tabs to view other queue items.";
+
+      empty.appendChild(el("div", "empty-title", emptyTitle));
+      empty.appendChild(el("p", "empty-text", emptyCopy));
+
+      if (state.jobs.length > 0 && state.filter !== "all") {
+        const actions = el("div", "empty-actions");
+        if (hasDone && state.filter !== "done") {
+          const showDoneBtn = el("button", "mini-btn mini-btn-accent empty-shortcut-btn", "Show Done");
+          showDoneBtn.type = "button";
+          showDoneBtn.addEventListener("click", () => setFilterTab("done"));
+          actions.appendChild(showDoneBtn);
+        }
+        const showAllBtn = el("button", "mini-btn", "Show All");
+        showAllBtn.type = "button";
+        showAllBtn.addEventListener("click", () => setFilterTab("all"));
+        actions.appendChild(showAllBtn);
+        empty.appendChild(actions);
+      }
       els.jobList.appendChild(empty);
       return;
     }
@@ -489,32 +589,67 @@
       titleWrap.appendChild(el("div", "job-title", job.title));
 
       const meta = el("div", "job-meta");
-      meta.appendChild(el("span", `badge badge-${job.status}`, job.status));
-      meta.appendChild(el("span", null, job.format_label));
-      meta.appendChild(el("span", null, formatJobSummaryText(job)));
+      meta.appendChild(el("span", `badge badge-${job.status}`, formatStatusLabel(job.status)));
+      meta.appendChild(el("span", "job-format-pill", job.format_label));
+      meta.appendChild(el("span", "job-summary-text", formatJobSummaryText(job)));
       titleWrap.appendChild(meta);
       head.appendChild(titleWrap);
 
+      if (!["queued", "downloading", "merging"].includes(job.status)) {
+        const delBtn = el("button", "mini-btn mini-btn-danger", "×");
+        delBtn.type = "button";
+        delBtn.title = "Remove from list";
+        delBtn.setAttribute("aria-label", "Remove job from list");
+        delBtn.addEventListener("click", async () => {
+          const resp = await sendMessage({ type: "DELETE_JOB", jobId: job.job_id });
+          if (!resp.ok) showToast(resp.error || "Delete failed.");
+          else await refreshJobsOnce();
+        });
+        head.appendChild(delBtn);
+      }
+
+      card.appendChild(head);
+
+      const track = el("div", "progress-track");
+      const fill = el(
+        "div",
+        `progress-fill${
+          job.status === "done"
+            ? " done"
+            : job.status === "merging"
+            ? " merging"
+            : job.status === "error"
+            ? " error"
+            : job.status === "cancelled"
+            ? " cancelled"
+            : ""
+        }`
+      );
+      fill.style.width = `${Math.max(0, Math.min(100, Number(job.progress || 0)))}%`;
+      track.appendChild(fill);
+      card.appendChild(track);
+
+      const footer = el("div", "job-footer");
+      footer.appendChild(el("span", "job-phase-note", getActiveJobSpeedLabel(job)));
+
       const jobActions = el("div", "job-actions");
-      if (job.total_items > 1 || job.error_items > 0 || job.status === "error") {
-        const isExpanded = state.expandedJobs.has(job.job_id) || job.total_items === 1;
-        if (job.total_items > 1) {
-          const toggleBtn = el("button", "mini-btn", isExpanded ? "Hide" : `Items (${job.total_items})`);
-          toggleBtn.type = "button";
-          toggleBtn.addEventListener("click", () => {
-            if (state.expandedJobs.has(job.job_id)) state.expandedJobs.delete(job.job_id);
-            else state.expandedJobs.add(job.job_id);
-            renderJobs();
-          });
-          jobActions.appendChild(toggleBtn);
-        }
+      if (job.total_items > 1) {
+        const isExpanded = state.expandedJobs.has(job.job_id);
+        const toggleBtn = el("button", "mini-btn", isExpanded ? "Hide Items" : `Items (${job.total_items})`);
+        toggleBtn.type = "button";
+        toggleBtn.addEventListener("click", () => {
+          if (state.expandedJobs.has(job.job_id)) state.expandedJobs.delete(job.job_id);
+          else state.expandedJobs.add(job.job_id);
+          renderJobs();
+        });
+        jobActions.appendChild(toggleBtn);
       }
 
       // Retry Failed acts strictly on items with status "error" (never done or cancelled).
       if ((job.error_items || 0) > 0) {
         const retryLabel =
           job.error_items > 1 ? `Retry Failed (${job.error_items})` : "Retry Failed";
-        const retryAllBtn = el("button", "mini-btn", retryLabel);
+        const retryAllBtn = el("button", "mini-btn mini-btn-accent", retryLabel);
         retryAllBtn.type = "button";
         retryAllBtn.addEventListener("click", async () => {
           const resp = await sendMessage({ type: "RETRY_JOB", jobId: job.job_id });
@@ -545,44 +680,17 @@
         });
         jobActions.appendChild(cancelBtn);
       } else {
-        const openBtn = el("button", "mini-btn", "Folder");
+        const openBtn = el("button", "mini-btn", "Open Folder");
         openBtn.type = "button";
         openBtn.addEventListener("click", async () => {
           const resp = await sendMessage({ type: "OPEN_FOLDER", path: job.output_dir });
           if (!resp.ok) showToast(resp.error || "Could not open folder.");
         });
         jobActions.appendChild(openBtn);
-
-        const delBtn = el("button", "mini-btn mini-btn-danger", "×");
-        delBtn.type = "button";
-        delBtn.title = "Remove from list";
-        delBtn.addEventListener("click", async () => {
-          const resp = await sendMessage({ type: "DELETE_JOB", jobId: job.job_id });
-          if (!resp.ok) showToast(resp.error || "Delete failed.");
-          else await refreshJobsOnce();
-        });
-        jobActions.appendChild(delBtn);
       }
 
-      head.appendChild(jobActions);
-      card.appendChild(head);
-
-      const track = el("div", "progress-track");
-      const fill = el(
-        "div",
-        `progress-fill${
-          job.status === "done"
-            ? " done"
-            : job.status === "merging"
-            ? " merging"
-            : job.status === "error"
-            ? " error"
-            : ""
-        }`
-      );
-      fill.style.width = `${Math.max(0, Math.min(100, Number(job.progress || 0)))}%`;
-      track.appendChild(fill);
-      card.appendChild(track);
+      footer.appendChild(jobActions);
+      card.appendChild(footer);
 
       // Show single-item error inline or expanded playlist items.
       const showItems =
@@ -770,11 +878,7 @@
 
   for (const tabBtn of document.querySelectorAll(".filter-tab")) {
     tabBtn.addEventListener("click", () => {
-      state.filter = tabBtn.getAttribute("data-filter") || "all";
-      for (const b of document.querySelectorAll(".filter-tab")) {
-        b.classList.toggle("active", b === tabBtn);
-      }
-      renderJobs();
+      setFilterTab(tabBtn.getAttribute("data-filter") || "all");
     });
   }
 
