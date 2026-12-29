@@ -125,7 +125,7 @@ def check_ffmpeg() -> dict[str, Any]:
         if available
         else (
             "ffmpeg was not found on PATH or standard install folders. Merging high-quality "
-            "video/audio streams and converting audio to MP3/M4A require ffmpeg. Install it on "
+            "video/audio streams and converting audio to MP3 or WAV require ffmpeg. Install it on "
             "Windows with `winget install Gyan.FFmpeg` (or set YTDL_FFMPEG_PATH) and restart the backend."
         )
     )

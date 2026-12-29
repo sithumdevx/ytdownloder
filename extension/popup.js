@@ -3,19 +3,45 @@
 
   const utils = globalThis.YTDLUrlUtils;
   const API_BASE = utils.BACKEND_BASE_URL;
+  const STORAGE_KEYS = {
+    THEME_MODE: "ytdl_theme_mode",
+    AUDIO_PREF: "ytdl_audio_pref",
+    VIDEO_PREF: "ytdl_video_pref",
+    COMPACT_ROWS: "ytdl_compact_rows",
+    DEFAULT_OUTPUT_DIR: "ytdl_default_output_dir"
+  };
+
+  function normalizeThemeMode(raw) {
+    if (raw === "light") return "light";
+    return "dark";
+  }
 
   const state = {
     filter: "all",
     jobs: [],
     summary: null,
     config: null,
+    defaultOutputDir: "",
+    maxConcurrencyLimit: 8,
     expandedJobs: new Set(),
     sse: null,
     pollTimer: null,
     helperPollTimer: null,
     startingHelper: false,
     toastTimer: null,
-    settingsLoaded: false
+    settingsLoaded: false,
+    themeMode: "dark",
+    audioPref: "mp3",
+    videoPref: "mp4",
+    compactRows: false,
+    savedPrefs: {
+      outputDir: "",
+      concurrency: 2,
+      audioPref: "mp3",
+      videoPref: "mp4",
+      themeMode: "dark",
+      compactRows: false
+    }
   };
 
   const els = {
@@ -33,9 +59,23 @@
     errorBannerText: document.getElementById("error-banner-text"),
     errorBannerClose: document.getElementById("error-banner-close"),
     settingsToggle: document.getElementById("settings-toggle"),
+    settingsBackdrop: document.getElementById("settings-backdrop"),
     settingsPanel: document.getElementById("settings-panel"),
+    settingsClose: document.getElementById("settings-close"),
+    settingsCancelBtn: document.getElementById("settings-cancel-btn"),
+    settingsResetBtn: document.getElementById("settings-reset-btn"),
+    unsavedIndicator: document.getElementById("unsaved-indicator"),
     outputDirInput: document.getElementById("output-dir-input"),
+    settingsCopyPathBtn: document.getElementById("settings-copy-path-btn"),
+    concurrencyDecBtn: document.getElementById("concurrency-dec-btn"),
+    concurrencyIncBtn: document.getElementById("concurrency-inc-btn"),
+    concurrencySlider: document.getElementById("concurrency-slider"),
     concurrencyInput: document.getElementById("concurrency-input"),
+    concurrencyHint: document.getElementById("concurrency-hint"),
+    compactRowsToggle: document.getElementById("compact-rows-toggle"),
+    nativeHelperStatus: document.getElementById("native-helper-status"),
+    nativeHelperNote: document.getElementById("native-helper-note"),
+    checkNativeHelperBtn: document.getElementById("check-native-helper-btn"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
     copyFolderBtn: document.getElementById("copy-folder-btn"),
@@ -110,6 +150,187 @@
         resolve(resp || { ok: false, error: "No response." });
       });
     });
+  }
+
+  function hasChromeStorage() {
+    return (
+      typeof chrome !== "undefined" &&
+      Boolean(chrome.storage && chrome.storage.local && chrome.storage.local.get)
+    );
+  }
+
+  function readLocalPrefs() {
+    if (!hasChromeStorage()) return Promise.resolve({});
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get(
+          [
+            STORAGE_KEYS.THEME_MODE,
+            STORAGE_KEYS.AUDIO_PREF,
+            STORAGE_KEYS.VIDEO_PREF,
+            STORAGE_KEYS.COMPACT_ROWS,
+            STORAGE_KEYS.DEFAULT_OUTPUT_DIR
+          ],
+          (result) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              resolve({});
+              return;
+            }
+            resolve(result || {});
+          }
+        );
+      } catch (_) {
+        resolve({});
+      }
+    });
+  }
+
+  function writeLocalPrefs(values) {
+    if (!hasChromeStorage()) return Promise.resolve();
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.set(values, () => resolve());
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+
+  function applyThemeMode(mode) {
+    const valid = normalizeThemeMode(mode);
+    state.themeMode = valid;
+    if (document.documentElement && typeof document.documentElement.setAttribute === "function") {
+      document.documentElement.setAttribute("data-theme", valid);
+    }
+    for (const btn of document.querySelectorAll("[data-theme-mode]")) {
+      const isMatch = btn.getAttribute("data-theme-mode") === valid;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", String(isMatch));
+    }
+  }
+
+  function applyAudioPref(pref) {
+    const valid = pref === "wav" ? "wav" : "mp3";
+    state.audioPref = valid;
+    for (const btn of document.querySelectorAll("[data-audio-pref]")) {
+      const isMatch = btn.getAttribute("data-audio-pref") === valid;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", String(isMatch));
+    }
+  }
+
+  function applyVideoPref(pref) {
+    const valid = ["mkv", "webm", "mov"].includes(pref) ? pref : "mp4";
+    state.videoPref = valid;
+    for (const btn of document.querySelectorAll("[data-video-pref]")) {
+      const isMatch = btn.getAttribute("data-video-pref") === valid;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", String(isMatch));
+    }
+  }
+
+  function applyCompactRows(enabled) {
+    state.compactRows = Boolean(enabled);
+    if (els.compactRowsToggle) {
+      els.compactRowsToggle.checked = state.compactRows;
+    }
+    if (els.jobList && els.jobList.classList) {
+      els.jobList.classList.toggle("compact", state.compactRows);
+    }
+  }
+
+  function clampConcurrency(rawVal) {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n)) return 2;
+    return Math.max(1, Math.min(state.maxConcurrencyLimit || 8, Math.round(n)));
+  }
+
+  function syncConcurrencyControls(rawVal) {
+    const val = clampConcurrency(rawVal);
+    if (els.concurrencyInput) els.concurrencyInput.value = String(val);
+    if (els.concurrencySlider) els.concurrencySlider.value = String(val);
+    if (els.concurrencyHint) {
+      els.concurrencyHint.textContent = `${val} worker${val === 1 ? "" : "s"} · max ${state.maxConcurrencyLimit}`;
+    }
+    return val;
+  }
+
+  function applyBackendConfigLimits(config) {
+    if (!config) return;
+    const serverMax = Number(config.max_concurrency_limit);
+    if (Number.isFinite(serverMax) && serverMax >= 1 && serverMax <= 8) {
+      state.maxConcurrencyLimit = serverMax;
+      if (els.concurrencyInput) els.concurrencyInput.setAttribute("max", String(serverMax));
+      if (els.concurrencySlider) els.concurrencySlider.setAttribute("max", String(serverMax));
+    }
+    if (!state.defaultOutputDir && config.output_dir) {
+      state.defaultOutputDir = String(config.output_dir);
+      writeLocalPrefs({ [STORAGE_KEYS.DEFAULT_OUTPUT_DIR]: state.defaultOutputDir });
+    }
+  }
+
+  function hasUnsavedSettings() {
+    const currentDir = els.outputDirInput ? els.outputDirInput.value.trim() : "";
+    const currentConc = clampConcurrency(els.concurrencyInput ? els.concurrencyInput.value : 2);
+    return (
+      currentDir !== state.savedPrefs.outputDir ||
+      currentConc !== state.savedPrefs.concurrency ||
+      state.audioPref !== state.savedPrefs.audioPref ||
+      state.videoPref !== state.savedPrefs.videoPref ||
+      state.themeMode !== state.savedPrefs.themeMode ||
+      state.compactRows !== state.savedPrefs.compactRows
+    );
+  }
+
+  function updateUnsavedIndicator() {
+    if (!els.unsavedIndicator) return;
+    els.unsavedIndicator.classList.toggle("hidden", !hasUnsavedSettings());
+  }
+
+  function openSettingsDrawer() {
+    if (els.settingsPanel) els.settingsPanel.classList.remove("hidden");
+    if (els.settingsBackdrop) els.settingsBackdrop.classList.remove("hidden");
+    if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", "true");
+    updateUnsavedIndicator();
+  }
+
+  function closeSettingsDrawer() {
+    if (els.settingsPanel) els.settingsPanel.classList.add("hidden");
+    if (els.settingsBackdrop) els.settingsBackdrop.classList.add("hidden");
+    if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", "false");
+  }
+
+  function renderNativeHelperCheck(resp) {
+    if (!els.nativeHelperStatus || !els.nativeHelperNote) return;
+    if (resp && resp.ok) {
+      els.nativeHelperStatus.textContent = resp.backend_running ? "Online" : "Ready";
+      els.nativeHelperStatus.className = "status-pill status-online";
+      els.nativeHelperNote.textContent = resp.backend_running
+        ? "Native host responded and backend is running on 127.0.0.1:8765."
+        : "Native host is registered and ready to wake the backend when offline.";
+      return;
+    }
+    const code = resp && resp.code;
+    els.nativeHelperStatus.textContent =
+      code === "NATIVE_HOST_NOT_INSTALLED"
+        ? "Missing"
+        : code === "NATIVE_HOST_FORBIDDEN"
+        ? "Blocked"
+        : "Error";
+    els.nativeHelperStatus.className = "status-pill status-offline";
+    els.nativeHelperNote.textContent =
+      (resp && resp.error) || "Could not reach Native Messaging host com.ytdl.companion.";
+  }
+
+  async function checkNativeHelper() {
+    if (els.checkNativeHelperBtn) els.checkNativeHelperBtn.disabled = true;
+    if (els.nativeHelperStatus) {
+      els.nativeHelperStatus.textContent = "Checking";
+      els.nativeHelperStatus.className = "status-pill status-degraded";
+    }
+    const resp = await sendMessage({ type: "PING_NATIVE_HOST" });
+    renderNativeHelperCheck(resp);
+    if (els.checkNativeHelperBtn) els.checkNativeHelperBtn.disabled = false;
   }
 
   function getSetupCommand() {
@@ -230,6 +451,15 @@
         ffmpegOk ? "ffmpeg ready" : "ffmpeg missing"
       )
     );
+    if (!ffmpegOk) {
+      const hint = el(
+        "span",
+        "runtime-chip runtime-chip-hint",
+        "Install ffmpeg: winget install Gyan.FFmpeg"
+      );
+      hint.title = "Set YTDL_FFMPEG_PATH or install ffmpeg, then restart the backend.";
+      els.runtimeChips.appendChild(hint);
+    }
     els.runtimeChips.classList.remove("hidden");
   }
 
@@ -282,7 +512,7 @@
       els.backendStatus.className = "status-pill status-degraded";
     }
 
-    els.backendMeta.textContent = "Local helper · 127.0.0.1:8765";
+    els.backendMeta.textContent = "127.0.0.1:8765";
     renderRuntimeChips(ytdlp, ffmpeg);
 
     if (warnings.length > 0) {
@@ -296,9 +526,13 @@
 
     if (data.config && !state.settingsLoaded) {
       state.config = data.config;
+      applyBackendConfigLimits(data.config);
       els.outputDirInput.value = data.config.output_dir || "";
-      els.concurrencyInput.value = String(data.config.max_concurrency || 2);
+      const conc = syncConcurrencyControls(data.config.max_concurrency || 2);
+      state.savedPrefs.outputDir = els.outputDirInput.value.trim();
+      state.savedPrefs.concurrency = conc;
       state.settingsLoaded = true;
+      updateUnsavedIndicator();
     }
   }
 
@@ -308,10 +542,14 @@
     state.summary = snapshot.summary || null;
     if (snapshot.config) {
       state.config = snapshot.config;
+      applyBackendConfigLimits(snapshot.config);
       if (!state.settingsLoaded) {
         els.outputDirInput.value = snapshot.config.output_dir || "";
-        els.concurrencyInput.value = String(snapshot.config.max_concurrency || 2);
+        const conc = syncConcurrencyControls(snapshot.config.max_concurrency || 2);
+        state.savedPrefs.outputDir = els.outputDirInput.value.trim();
+        state.savedPrefs.concurrency = conc;
         state.settingsLoaded = true;
+        updateUnsavedIndicator();
       }
     }
 
@@ -413,7 +651,7 @@
     top.appendChild(el("span", `badge badge-${item.status}`, formatStatusLabel(item.status)));
     row.appendChild(top);
 
-    const track = el("div", "progress-track");
+    const track = el("div", "item-progress-mini");
     const fill = el(
       "div",
       `progress-fill${
@@ -584,19 +822,15 @@
 
     for (const job of filtered) {
       const card = el("article", "job-card");
-      const head = el("div", "job-head");
-      const titleWrap = el("div", "job-title-wrap");
-      titleWrap.appendChild(el("div", "job-title", job.title));
 
-      const meta = el("div", "job-meta");
-      meta.appendChild(el("span", `badge badge-${job.status}`, formatStatusLabel(job.status)));
-      meta.appendChild(el("span", "job-format-pill", job.format_label));
-      meta.appendChild(el("span", "job-summary-text", formatJobSummaryText(job)));
-      titleWrap.appendChild(meta);
-      head.appendChild(titleWrap);
+      // Row 1: Title + right-aligned progress % + subtle remove button when finished
+      const rowTop = el("div", "job-row-top");
+      rowTop.appendChild(el("div", "job-title", job.title));
 
+      const topRight = el("div", "job-top-right");
+      topRight.appendChild(el("span", "job-pct", `${Math.round(job.progress || 0)}%`));
       if (!["queued", "downloading", "merging"].includes(job.status)) {
-        const delBtn = el("button", "mini-btn mini-btn-danger", "×");
+        const delBtn = el("button", "row-del-btn", "×");
         delBtn.type = "button";
         delBtn.title = "Remove from list";
         delBtn.setAttribute("aria-label", "Remove job from list");
@@ -605,12 +839,19 @@
           if (!resp.ok) showToast(resp.error || "Delete failed.");
           else await refreshJobsOnce();
         });
-        head.appendChild(delBtn);
+        topRight.appendChild(delBtn);
       }
+      rowTop.appendChild(topRight);
+      card.appendChild(rowTop);
 
-      card.appendChild(head);
+      // Row 2: Status pill, format tag, inline progress bar, summary, and compact actions
+      const rowBottom = el("div", "job-row-bottom");
+      const metaInline = el("div", "job-meta-inline");
+      metaInline.appendChild(el("span", `badge badge-${job.status}`, formatStatusLabel(job.status)));
+      metaInline.appendChild(el("span", "job-format-pill", job.format_label));
+      rowBottom.appendChild(metaInline);
 
-      const track = el("div", "progress-track");
+      const inlineBar = el("div", "job-inline-bar");
       const fill = el(
         "div",
         `progress-fill${
@@ -626,16 +867,19 @@
         }`
       );
       fill.style.width = `${Math.max(0, Math.min(100, Number(job.progress || 0)))}%`;
-      track.appendChild(fill);
-      card.appendChild(track);
+      inlineBar.appendChild(fill);
+      rowBottom.appendChild(inlineBar);
 
-      const footer = el("div", "job-footer");
-      footer.appendChild(el("span", "job-phase-note", getActiveJobSpeedLabel(job)));
+      const activeMeta = getActiveJobSpeedLabel(job);
+      const summaryLabel = job.is_playlist || (job.total_items || 0) > 1
+        ? formatJobSummaryText(job)
+        : activeMeta || formatJobSummaryText(job);
+      rowBottom.appendChild(el("span", "job-summary-text", summaryLabel));
 
       const jobActions = el("div", "job-actions");
       if (job.total_items > 1) {
         const isExpanded = state.expandedJobs.has(job.job_id);
-        const toggleBtn = el("button", "mini-btn", isExpanded ? "Hide Items" : `Items (${job.total_items})`);
+        const toggleBtn = el("button", "mini-btn", isExpanded ? "Hide" : `Items (${job.total_items})`);
         toggleBtn.type = "button";
         toggleBtn.addEventListener("click", () => {
           if (state.expandedJobs.has(job.job_id)) state.expandedJobs.delete(job.job_id);
@@ -645,7 +889,6 @@
         jobActions.appendChild(toggleBtn);
       }
 
-      // Retry Failed acts strictly on items with status "error" (never done or cancelled).
       if ((job.error_items || 0) > 0) {
         const retryLabel =
           job.error_items > 1 ? `Retry Failed (${job.error_items})` : "Retry Failed";
@@ -689,10 +932,9 @@
         jobActions.appendChild(openBtn);
       }
 
-      footer.appendChild(jobActions);
-      card.appendChild(footer);
+      rowBottom.appendChild(jobActions);
+      card.appendChild(rowBottom);
 
-      // Show single-item error inline or expanded playlist items.
       const showItems =
         job.total_items === 1
           ? Boolean(job.items && job.items[0] && job.items[0].error)
@@ -811,27 +1053,150 @@
   }
 
   els.settingsToggle.addEventListener("click", () => {
-    const hidden = els.settingsPanel.classList.toggle("hidden");
-    els.settingsToggle.setAttribute("aria-expanded", String(!hidden));
+    const isHidden = els.settingsPanel.classList.contains("hidden");
+    if (isHidden) openSettingsDrawer();
+    else closeSettingsDrawer();
+  });
+  if (els.settingsClose) {
+    els.settingsClose.addEventListener("click", closeSettingsDrawer);
+  }
+  if (els.settingsCancelBtn) {
+    els.settingsCancelBtn.addEventListener("click", closeSettingsDrawer);
+  }
+  if (els.settingsBackdrop) {
+    els.settingsBackdrop.addEventListener("click", closeSettingsDrawer);
+  }
+  if (els.outputDirInput) {
+    els.outputDirInput.addEventListener("input", updateUnsavedIndicator);
+  }
+  if (els.settingsCopyPathBtn) {
+    els.settingsCopyPathBtn.addEventListener("click", async () => {
+      const val = els.outputDirInput ? els.outputDirInput.value.trim() : "";
+      if (!val) {
+        showToast("Output folder path is empty.", true);
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast("Copied output folder path.");
+      } catch (_) {
+        showToast("Clipboard blocked — copy path from the field.", true);
+      }
+    });
+  }
+  if (els.settingsResetBtn) {
+    els.settingsResetBtn.addEventListener("click", () => {
+      if (state.defaultOutputDir && els.outputDirInput) {
+        els.outputDirInput.value = state.defaultOutputDir;
+      }
+      syncConcurrencyControls(2);
+      applyAudioPref("mp3");
+      applyVideoPref("mp4");
+      applyThemeMode("dark");
+      applyCompactRows(false);
+      updateUnsavedIndicator();
+      showToast("Defaults restored — click Save to apply.");
+    });
+  }
+  if (els.concurrencyDecBtn) {
+    els.concurrencyDecBtn.addEventListener("click", () => {
+      syncConcurrencyControls(clampConcurrency(els.concurrencyInput ? els.concurrencyInput.value : 2) - 1);
+      updateUnsavedIndicator();
+    });
+  }
+  if (els.concurrencyIncBtn) {
+    els.concurrencyIncBtn.addEventListener("click", () => {
+      syncConcurrencyControls(clampConcurrency(els.concurrencyInput ? els.concurrencyInput.value : 2) + 1);
+      updateUnsavedIndicator();
+    });
+  }
+  if (els.concurrencySlider) {
+    els.concurrencySlider.addEventListener("input", () => {
+      syncConcurrencyControls(els.concurrencySlider.value);
+      updateUnsavedIndicator();
+    });
+  }
+  if (els.concurrencyInput) {
+    els.concurrencyInput.addEventListener("input", () => {
+      syncConcurrencyControls(els.concurrencyInput.value);
+      updateUnsavedIndicator();
+    });
+  }
+  if (els.compactRowsToggle) {
+    els.compactRowsToggle.addEventListener("change", () => {
+      applyCompactRows(Boolean(els.compactRowsToggle.checked));
+      updateUnsavedIndicator();
+    });
+  }
+  for (const btn of document.querySelectorAll("[data-audio-pref]")) {
+    btn.addEventListener("click", () => {
+      applyAudioPref(btn.getAttribute("data-audio-pref") || "mp3");
+      updateUnsavedIndicator();
+    });
+  }
+  for (const btn of document.querySelectorAll("[data-video-pref]")) {
+    btn.addEventListener("click", () => {
+      applyVideoPref(btn.getAttribute("data-video-pref") || "mp4");
+      updateUnsavedIndicator();
+    });
+  }
+  for (const btn of document.querySelectorAll("[data-theme-mode]")) {
+    btn.addEventListener("click", async () => {
+      const nextTheme = normalizeThemeMode(btn.getAttribute("data-theme-mode"));
+      applyThemeMode(nextTheme);
+      // Toolbar quick switch persists immediately; drawer Save still tracks full draft.
+      const isToolbarChip = String(btn.className || "").includes("theme-chip");
+      if (isToolbarChip) {
+        await writeLocalPrefs({ [STORAGE_KEYS.THEME_MODE]: nextTheme });
+        state.savedPrefs.themeMode = nextTheme;
+      }
+      updateUnsavedIndicator();
+    });
+  }
+  if (els.checkNativeHelperBtn) {
+    els.checkNativeHelperBtn.addEventListener("click", checkNativeHelper);
+  }
+  window.addEventListener("keydown", (evt) => {
+    if (evt && evt.key === "Escape" && els.settingsPanel && !els.settingsPanel.classList.contains("hidden")) {
+      closeSettingsDrawer();
+    }
   });
 
   els.saveSettingsBtn.addEventListener("click", async () => {
     const outputDir = els.outputDirInput.value.trim();
-    const concurrency = Number(els.concurrencyInput.value);
+    const concurrency = syncConcurrencyControls(els.concurrencyInput.value);
+
+    await writeLocalPrefs({
+      [STORAGE_KEYS.THEME_MODE]: state.themeMode,
+      [STORAGE_KEYS.AUDIO_PREF]: state.audioPref,
+      [STORAGE_KEYS.VIDEO_PREF]: state.videoPref,
+      [STORAGE_KEYS.COMPACT_ROWS]: state.compactRows
+    });
+    state.savedPrefs.themeMode = state.themeMode;
+    state.savedPrefs.audioPref = state.audioPref;
+    state.savedPrefs.videoPref = state.videoPref;
+    state.savedPrefs.compactRows = state.compactRows;
+
     const resp = await sendMessage({
       type: "UPDATE_CONFIG",
       payload: {
         output_dir: outputDir || null,
-        max_concurrency: Number.isFinite(concurrency) ? Math.round(concurrency) : 2
+        max_concurrency: concurrency
       }
     });
     if (resp.ok && resp.data) {
       state.config = resp.data;
+      applyBackendConfigLimits(resp.data);
       els.outputDirInput.value = resp.data.output_dir || "";
-      els.concurrencyInput.value = String(resp.data.max_concurrency || 2);
+      const savedConc = syncConcurrencyControls(resp.data.max_concurrency || concurrency);
+      state.savedPrefs.outputDir = els.outputDirInput.value.trim();
+      state.savedPrefs.concurrency = savedConc;
+      updateUnsavedIndicator();
       showToast("Settings saved.");
-      els.settingsPanel.classList.add("hidden");
-      els.settingsToggle.setAttribute("aria-expanded", "false");
+      closeSettingsDrawer();
+    } else if (resp && resp.code === "BACKEND_OFFLINE") {
+      updateUnsavedIndicator();
+      showToast("Appearance & audio prefs saved locally.");
     } else {
       const msg = formatRespError(resp, "Could not save settings.");
       showErrorBanner(msg, resp);
@@ -893,6 +1258,23 @@
   });
 
   (async function init() {
+    const localPrefs = await readLocalPrefs();
+    if (localPrefs[STORAGE_KEYS.DEFAULT_OUTPUT_DIR]) {
+      state.defaultOutputDir = String(localPrefs[STORAGE_KEYS.DEFAULT_OUTPUT_DIR]);
+    }
+    const initTheme = normalizeThemeMode(localPrefs[STORAGE_KEYS.THEME_MODE]);
+    const initAudio = localPrefs[STORAGE_KEYS.AUDIO_PREF] || "mp3";
+    const initVideo = localPrefs[STORAGE_KEYS.VIDEO_PREF] || "mp4";
+    const initCompact = Boolean(localPrefs[STORAGE_KEYS.COMPACT_ROWS]);
+    applyThemeMode(initTheme);
+    applyAudioPref(initAudio);
+    applyVideoPref(initVideo);
+    applyCompactRows(initCompact);
+    state.savedPrefs.themeMode = state.themeMode;
+    state.savedPrefs.audioPref = state.audioPref;
+    state.savedPrefs.videoPref = state.videoPref;
+    state.savedPrefs.compactRows = state.compactRows;
+
     const [healthResp, jobsResp] = await Promise.all([
       sendMessage({ type: "CHECK_HEALTH" }),
       sendMessage({ type: "GET_JOBS" })

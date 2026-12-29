@@ -1,4 +1,4 @@
-# Local YouTube & YouTube Music Downloader
+# Downloder
 
 A local Chrome/Edge extension and FastAPI backend for selecting and downloading YouTube or YouTube Music media. The extension runs the UI in the browser; the backend in `backend/` accepts those requests, passes them to `yt-dlp`, and uses `ffmpeg` for formats that require merging or audio conversion.
 
@@ -36,7 +36,7 @@ flowchart LR
 - **Silent Auto-Start Local Companion** on Windows via a per-user Scheduled Task (`at logon`, hidden window, restart-on-failure, no admin required).
 - **One-Click Recovery ("Start Helper")** in both the popup and the YouTube popover when `127.0.0.1:8765` is offline—wakes the backend via Native Messaging if registered, polls until `ONLINE`, and displays a copyable setup command fallback.
 - Download button injected on YouTube and YouTube Music watch pages and playlist views without duplicates across SPA navigation.
-- Quality and audio popover with video resolutions and MP3/M4A options. Formats that need merging or conversion are marked when `ffmpeg` is unavailable.
+- Quality and audio popover with MP4, MKV, WEBM, and MOV video containers plus MP3 and WAV audio outputs. Formats that need muxing or conversion are marked when `ffmpeg` is unavailable.
 - Playlist batch queues (up to 200 entries per job) with partial-success status, per-item progress, cancel/retry controls, and **Retry Failed** scoped strictly to error items.
 - Live progress through `GET /events` Server-Sent Events, with a 2-second polling fallback in the popup.
 - HTTP 403 fallback profiles (`visionos`, `web_safari`, `mweb`, `android_vr`) with partial-download cleanup before retries.
@@ -66,7 +66,7 @@ Close and reopen PowerShell after installing Python or `ffmpeg`.
 3. Click **Load unpacked** and select this repository's `extension/` directory.
 4. Copy the extension's **ID** (32 lowercase letters shown under the extension name).
 5. Open the extension's **Details** page and verify **Site access** covers YouTube and YouTube Music.
-6. Pin **Local YouTube Downloader** to the toolbar.
+6. Pin **Downloder** to the toolbar.
 
 ### Step 2: Run the Windows installer
 

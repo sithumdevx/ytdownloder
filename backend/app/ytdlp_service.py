@@ -62,24 +62,17 @@ AUDIO_PRESETS: tuple[dict[str, Any], ...] = (
         "format_selector": "bestaudio/best",
     },
     {
-        "id": "audio-m4a-best",
-        "label": "M4A · Best (AAC)",
-        "container": "m4a",
-        "codec": "m4a",
-        "bitrate": 192,
+        "id": "audio-wav",
+        "label": "WAV · Lossless",
+        "container": "wav",
+        "codec": "wav",
+        "bitrate": 1411,
         "requires_ffmpeg": True,
-        "format_selector": "bestaudio[ext=m4a]/bestaudio/best",
-    },
-    {
-        "id": "audio-m4a-128",
-        "label": "M4A · 128 kbps",
-        "container": "m4a",
-        "codec": "m4a",
-        "bitrate": 128,
-        "requires_ffmpeg": True,
-        "format_selector": "bestaudio[ext=m4a][abr<=160]/bestaudio[ext=m4a]/bestaudio/best",
+        "format_selector": "bestaudio/best",
     },
 )
+
+VIDEO_CONTAINERS: tuple[str, ...] = ("mp4", "mkv", "webm", "mov")
 
 
 class DownloadCancelledError(Exception):
@@ -342,10 +335,7 @@ def build_audio_options(
     options: list[FormatOption] = []
     for preset in AUDIO_PRESETS:
         bitrate = int(preset["bitrate"])
-        if preset["id"] == "audio-m4a-best" and best_audio_bytes:
-            est_size: int | None = best_audio_bytes
-        else:
-            est_size = _estimate_bytes_from_bitrate(float(bitrate), duration_seconds)
+        est_size = _estimate_bytes_from_bitrate(float(bitrate), duration_seconds)
         options.append(
             FormatOption(
                 id=preset["id"],
@@ -464,7 +454,36 @@ def build_video_options(
         if opt.id not in seen:
             seen.add(opt.id)
             unique.append(opt)
-    return unique[:8]
+    return expand_video_container_options(unique[:8])
+
+
+def expand_video_container_options(options: list[FormatOption]) -> list[FormatOption]:
+    """Expand each quality into MP4, MKV, WEBM, and MOV download choices."""
+    expanded: list[FormatOption] = []
+    for option in options:
+        height_label = f"{option.height}p" if option.height else "Best"
+        for container in VIDEO_CONTAINERS:
+            format_id = (
+                option.id
+                if container == "mp4"
+                else f"{option.id}-{container}"
+            )
+            expanded.append(
+                FormatOption(
+                    id=format_id,
+                    mode="video",
+                    label=f"{height_label} {container.upper()}",
+                    container=container,
+                    height=option.height,
+                    fps=option.fps,
+                    estimated_size_bytes=option.estimated_size_bytes,
+                    size_is_estimated=option.size_is_estimated,
+                    requires_ffmpeg=container != "mp4" or option.requires_ffmpeg,
+                    format_selector=option.format_selector,
+                    codec_hint=option.codec_hint,
+                )
+            )
+    return expanded
 
 
 def build_preset_video_options() -> list[FormatOption]:
@@ -503,7 +522,7 @@ def build_preset_video_options() -> list[FormatOption]:
                 codec_hint=None,
             )
         )
-    return options
+    return expand_video_container_options(options)
 
 
 def resolve_format_spec(format_id: str, mode: MediaMode) -> FormatOption:
@@ -525,22 +544,35 @@ def resolve_format_spec(format_id: str, mode: MediaMode) -> FormatOption:
                 )
         raise ValueError(f"Unsupported audio format option: {format_id}")
 
-    if format_id == "video-best":
+    best_match = format_id.startswith("video-best")
+    if best_match:
+        container = "mp4"
+        suffix = format_id.removeprefix("video-best")
+        if suffix.startswith("-") and suffix[1:] in VIDEO_CONTAINERS:
+            container = suffix[1:]
+        elif suffix:
+            raise ValueError(f"Unsupported video format option: {format_id}")
         return FormatOption(
-            id="video-best",
+            id=f"video-best-{container}" if container != "mp4" else "video-best",
             mode="video",
-            label="Best MP4",
-            container="mp4",
-            requires_ffmpeg=True,
+            label=f"Best {container.upper()}",
+            container=container,
+            requires_ffmpeg=container != "mp4",
             format_selector="bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
         )
 
-    if format_id.startswith("video-") and format_id.endswith("p"):
-        height_str = format_id[len("video-") : -1]
-        if height_str.isdigit():
-            height = int(height_str)
+    if format_id.startswith("video-"):
+        parts = format_id[len("video-") :].split("-")
+        height_part = parts[0]
+        container = "mp4"
+        if len(parts) == 2 and parts[1] in VIDEO_CONTAINERS:
+            container = parts[1]
+        elif len(parts) != 1:
+            raise ValueError(f"Unsupported video format option: {format_id}")
+        if height_part.endswith("p") and height_part[:-1].isdigit():
+            height = int(height_part[:-1])
             if 144 <= height <= 4320:
-                requires_ffmpeg = height > 360
+                requires_ffmpeg = height > 360 or container != "mp4"
                 if requires_ffmpeg:
                     selector = (
                         f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]/"
@@ -555,8 +587,8 @@ def resolve_format_spec(format_id: str, mode: MediaMode) -> FormatOption:
                 return FormatOption(
                     id=format_id,
                     mode="video",
-                    label=f"{height}p MP4",
-                    container="mp4",
+                    label=f"{height}p {container.upper()}",
+                    container=container,
                     height=height,
                     requires_ffmpeg=requires_ffmpeg,
                     format_selector=selector,
@@ -956,24 +988,20 @@ def download_single_item(
 
         if format_spec.mode == "audio":
             bitrate_str = str(format_spec.audio_bitrate_kbps or 192)
-            if format_spec.container == "mp3":
+            if format_spec.container in {"mp3", "wav"}:
                 opts["postprocessors"] = [
                     {
                         "key": "FFmpegExtractAudio",
-                        "preferredcodec": "mp3",
-                        "preferredquality": bitrate_str,
+                        "preferredcodec": format_spec.container,
+                        **(
+                            {"preferredquality": bitrate_str}
+                            if format_spec.container == "mp3"
+                            else {}
+                        ),
                     }
                 ]
-            else:
-                opts["postprocessors"] = [
-                    {
-                        "key": "FFmpegExtractAudio",
-                        "preferredcodec": "m4a",
-                        "preferredquality": bitrate_str,
-                    }
-                ]
-        elif format_spec.requires_ffmpeg:
-            opts["merge_output_format"] = "mp4"
+        elif format_spec.container in {"mp4", "mkv", "webm", "mov"}:
+            opts["merge_output_format"] = format_spec.container
 
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:

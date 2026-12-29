@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -119,14 +120,20 @@ class TestFormatOptionsAndErrors:
         ]
         vopts = build_video_options(formats, duration_seconds=180.0)
         ids = [o.id for o in vopts]
-        assert ids == ["video-1080p", "video-720p", "video-360p"]
+        assert ids[:4] == [
+            "video-1080p",
+            "video-1080p-mkv",
+            "video-1080p-webm",
+            "video-1080p-mov",
+        ]
         assert vopts[0].requires_ffmpeg is True
         assert vopts[0].estimated_size_bytes == 53_000_000
-        assert vopts[2].requires_ffmpeg is False
+        assert vopts[1].container == "mkv"
+        assert vopts[1].requires_ffmpeg is True
 
         aopts = build_audio_options(duration_seconds=180.0, best_audio_bytes=3_000_000)
         assert any(o.id == "audio-mp3-320" and o.container == "mp3" for o in aopts)
-        assert any(o.id == "audio-m4a-best" and o.estimated_size_bytes == 3_000_000 for o in aopts)
+        assert any(o.id == "audio-wav" and o.container == "wav" for o in aopts)
 
     def test_resolve_format_spec_validates_id(self) -> None:
         spec = resolve_format_spec("video-1080p", "video")
@@ -137,6 +144,13 @@ class TestFormatOptionsAndErrors:
         audio = resolve_format_spec("audio-mp3-192", "audio")
         assert audio.container == "mp3"
         assert audio.audio_bitrate_kbps == 192
+        wav = resolve_format_spec("audio-wav", "audio")
+        assert wav.container == "wav"
+        mkv = resolve_format_spec("video-1080p-mkv", "video")
+        assert mkv.container == "mkv"
+        assert mkv.requires_ffmpeg is True
+        with pytest.raises(ValueError, match="Unsupported audio format option"):
+            resolve_format_spec("audio-m4a-best", "audio")
 
     def test_error_classification_gives_clear_hints(self) -> None:
         msg_ffmpeg = classify_ytdlp_error(

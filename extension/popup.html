@@ -1,29 +1,34 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Local YouTube Downloader</title>
+  <title>Downloder — YouTube & YouTube Music Downloader</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
-  <div class="app">
-    <header class="header">
+  <div class="deck">
+    <!-- Top Compact Toolbar -->
+    <header class="toolbar">
       <div class="brand">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5" />
-            <path d="M5 18v1a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1" />
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17 12 4l7 13" />
+            <path d="M9.5 17 12 12l2.5 5" />
           </svg>
         </div>
-        <div class="brand-copy">
-          <h1 class="title">YT Downloader</h1>
-          <div class="subtitle" id="backend-meta">Checking local backend…</div>
+        <div class="brand-text">
+          <span class="brand-name">Downloder</span>
+          <span class="status-pill status-offline" id="backend-status">Offline</span>
         </div>
       </div>
-      <div class="header-actions">
-        <span class="status-pill status-offline" id="backend-status">Offline</span>
-        <button class="icon-btn" id="settings-toggle" type="button" title="Settings" aria-label="Toggle settings" aria-expanded="false">
+
+      <div class="toolbar-right">
+        <div class="theme-switch" role="group" aria-label="Theme switcher">
+          <button class="theme-chip active" data-theme-mode="dark" type="button" aria-pressed="true" title="Dark theme">Dark</button>
+          <button class="theme-chip" data-theme-mode="light" type="button" aria-pressed="false" title="Light theme">Light</button>
+        </div>
+        <button class="icon-btn" id="settings-toggle" type="button" title="Settings" aria-label="Open settings" aria-controls="settings-panel" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
@@ -32,28 +37,55 @@
       </div>
     </header>
 
-    <div class="runtime-chips hidden" id="runtime-chips" aria-live="polite"></div>
+    <div class="runtime-status-row" aria-label="Local runtime status">
+      <div class="runtime-chips hidden" id="runtime-chips" aria-live="polite"></div>
+    </div>
 
+    <!-- Clear Activity & Queue Overview -->
+    <section class="activity-block" aria-label="Download activity">
+      <div class="activity-heading-row">
+        <div>
+          <div class="activity-heading">Activity</div>
+          <div class="subtitle" id="backend-meta">127.0.0.1:8765</div>
+        </div>
+        <div class="activity-actions" aria-label="Queue actions">
+          <button class="activity-action" id="open-folder-btn" type="button">Open Folder</button>
+          <button class="activity-action" id="copy-folder-btn" type="button">Copy Path</button>
+          <button class="activity-action" id="clear-done-btn" type="button">Clear Done</button>
+        </div>
+      </div>
+      <div class="activity-grid">
+        <div class="activity-tile"><span>ACTIVE</span><strong id="stat-active">0</strong></div>
+        <div class="activity-tile"><span>QUEUED</span><strong id="stat-queued">0</strong></div>
+        <div class="activity-tile done"><span>DONE</span><strong id="stat-done">0</strong></div>
+        <div class="activity-tile failed"><span>FAILED</span><strong id="stat-error">0</strong></div>
+      </div>
+      <div class="activity-progress-row">
+        <div class="master-bar-track" aria-label="Overall progress">
+          <div class="progress-fill" id="overall-bar" style="width: 0%"></div>
+        </div>
+        <span class="summary-pct" id="overall-pct">0%</span>
+      </div>
+    </section>
+
+    <!-- Contextual Notices (Edge-to-Edge Strips) -->
     <section class="offline-card hidden" id="offline-card" role="region" aria-label="Local helper offline">
-      <div class="offline-card-head">
+      <div class="offline-row">
         <div class="offline-dot" aria-hidden="true"></div>
-        <div class="offline-card-copy">
+        <div class="offline-copy">
           <div class="offline-title">Local helper is offline</div>
           <div class="offline-subtitle" id="offline-status-text">
             Start the companion backend on 127.0.0.1:8765 to probe and download media.
           </div>
         </div>
-      </div>
-      <div class="offline-actions">
-        <button class="btn btn-primary" id="start-helper-btn" type="button">Start Helper</button>
-        <button class="btn btn-ghost" id="recheck-health-btn" type="button">Recheck</button>
+        <div class="offline-btns">
+          <button class="btn btn-primary btn-sm" id="start-helper-btn" type="button">Start Helper</button>
+          <button class="btn btn-ghost btn-sm" id="recheck-health-btn" type="button">Recheck</button>
+        </div>
       </div>
       <div class="offline-fallback" id="offline-fallback">
-        <div class="offline-fallback-label">One-time auto-start setup (Windows PowerShell):</div>
-        <div class="setup-cmd-row">
-          <code class="setup-cmd-code" id="setup-command-code">powershell -ExecutionPolicy Bypass -File .\installer\install-windows.ps1</code>
-          <button class="mini-btn" id="copy-setup-cmd-btn" type="button">Copy</button>
-        </div>
+        <code class="setup-cmd-code" id="setup-command-code">powershell -ExecutionPolicy Bypass -File .\installer\install-windows.ps1</code>
+        <button class="mini-btn" id="copy-setup-cmd-btn" type="button">Copy</button>
       </div>
     </section>
 
@@ -63,69 +95,142 @@
       <button class="banner-dismiss" id="error-banner-close" type="button" aria-label="Dismiss error">×</button>
     </section>
 
-    <section class="settings-panel hidden" id="settings-panel">
-      <div class="settings-row">
-        <label for="output-dir-input">Output folder</label>
-        <input id="output-dir-input" type="text" placeholder="C:\Users\...\Downloads\YouTubeDownloader" />
-      </div>
-      <div class="settings-row settings-inline">
-        <label for="concurrency-input">Concurrent downloads</label>
-        <input id="concurrency-input" type="number" min="1" max="6" value="2" />
-      </div>
-      <div class="settings-actions">
-        <button class="btn btn-primary" id="save-settings-btn" type="button">Save Settings</button>
-      </div>
-    </section>
-
-    <section class="summary-card" aria-label="Queue summary">
-      <div class="kpi-strip">
-        <div class="kpi-cell kpi-active">
-          <span class="kpi-value" id="stat-active">0</span>
-          <span class="kpi-label">Active</span>
+    <!-- Main Split / Rail Deck Workspace -->
+    <div class="workspace">
+      <nav class="rail" role="tablist" aria-label="Filter jobs">
+        <div class="rail-filters">
+          <button class="filter-tab active" data-filter="all" type="button" role="tab" aria-selected="true">All</button>
+          <button class="filter-tab" data-filter="active" type="button" role="tab" aria-selected="false">Active</button>
+          <button class="filter-tab" data-filter="done" type="button" role="tab" aria-selected="false">Done</button>
+          <button class="filter-tab" data-filter="error" type="button" role="tab" aria-selected="false">Failed</button>
         </div>
-        <div class="kpi-cell kpi-queued">
-          <span class="kpi-value" id="stat-queued">0</span>
-          <span class="kpi-label">Queued</span>
+      </nav>
+
+      <main class="queue-pane" id="job-list" aria-live="polite">
+        <div class="empty-state">
+          <div class="empty-title">Queue is clear</div>
+          <p class="empty-text">Open a YouTube or YouTube Music video or playlist and click <strong>Download</strong>.</p>
         </div>
-        <div class="kpi-cell kpi-done">
-          <span class="kpi-value" id="stat-done">0</span>
-          <span class="kpi-label">Done</span>
+      </main>
+    </div>
+
+    <!-- Understated Footer with Developer Credit -->
+    <footer class="deck-footer">
+      <span class="footer-credit">
+        Built by <a class="credit-link" href="https://github.com/sithumdevx" target="_blank" rel="noopener noreferrer">Sithum Thilina</a>
+      </span>
+      <span class="footer-tag">127.0.0.1:8765</span>
+    </footer>
+
+    <!-- Full-Height Slide-Over Settings Drawer -->
+    <div class="drawer-backdrop hidden" id="settings-backdrop"></div>
+    <aside class="settings-panel settings-drawer hidden" id="settings-panel" role="dialog" aria-modal="true" aria-label="Downloder settings">
+      <div class="drawer-header">
+        <div>
+          <h2 class="drawer-title">Settings</h2>
+          <p class="drawer-subtitle">Downloder · 127.0.0.1:8765</p>
         </div>
-        <div class="kpi-cell kpi-error">
-          <span class="kpi-value" id="stat-error">0</span>
-          <span class="kpi-label">Failed</span>
-        </div>
-        <div class="kpi-pct-wrap">
-          <span class="summary-pct" id="overall-pct">0%</span>
-          <span class="kpi-label">Total</span>
+        <div class="drawer-header-right">
+          <span class="unsaved-pill hidden" id="unsaved-indicator">Unsaved</span>
+          <button class="icon-btn" id="settings-close" type="button" aria-label="Close settings">×</button>
         </div>
       </div>
-      <div class="progress-track progress-track-lg">
-        <div class="progress-fill" id="overall-bar" style="width: 0%"></div>
+
+      <div class="drawer-body">
+        <!-- Section: Downloads -->
+        <section class="drawer-section">
+          <div class="section-heading">Downloads</div>
+
+          <div class="field-block">
+            <label class="field-label" for="output-dir-input">Output folder</label>
+            <div class="input-with-btn">
+              <input id="output-dir-input" class="text-input" type="text" placeholder="C:\Users\...\Downloads\YouTubeDownloader" />
+              <button class="mini-btn" id="settings-copy-path-btn" type="button">Copy Path</button>
+            </div>
+          </div>
+
+          <div class="field-block">
+            <div class="field-row">
+              <label class="field-label" for="concurrency-input">Concurrent downloads</label>
+              <span class="field-hint" id="concurrency-hint">1–8</span>
+            </div>
+            <div class="stepper-slider">
+              <button class="stepper-btn" id="concurrency-dec-btn" type="button" aria-label="Decrease concurrency">−</button>
+              <input id="concurrency-slider" class="range-input" type="range" min="1" max="8" step="1" value="2" aria-label="Concurrent downloads slider" />
+              <button class="stepper-btn" id="concurrency-inc-btn" type="button" aria-label="Increase concurrency">+</button>
+              <input id="concurrency-input" class="num-input" type="number" min="1" max="8" value="2" />
+            </div>
+          </div>
+
+          <div class="field-block">
+            <span class="field-label">Default audio format</span>
+            <div class="segmented" role="group" aria-label="Default audio format">
+              <button class="seg-btn active" data-audio-pref="mp3" type="button" aria-pressed="true">MP3</button>
+              <button class="seg-btn" data-audio-pref="wav" type="button" aria-pressed="false">WAV</button>
+            </div>
+          </div>
+
+          <div class="field-block">
+            <span class="field-label">Default video format</span>
+            <div class="segmented" role="group" aria-label="Default video format">
+              <button class="seg-btn active" data-video-pref="mp4" type="button" aria-pressed="true">MP4</button>
+              <button class="seg-btn" data-video-pref="mkv" type="button" aria-pressed="false">MKV</button>
+              <button class="seg-btn" data-video-pref="webm" type="button" aria-pressed="false">WEBM</button>
+              <button class="seg-btn" data-video-pref="mov" type="button" aria-pressed="false">MOV</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section: Appearance -->
+        <section class="drawer-section">
+          <div class="section-heading">Appearance</div>
+
+          <div class="field-block">
+            <span class="field-label">Theme</span>
+            <div class="segmented" role="group" aria-label="Theme selector">
+              <button class="seg-btn active" data-theme-mode="dark" type="button" aria-pressed="true">Dark</button>
+              <button class="seg-btn" data-theme-mode="light" type="button" aria-pressed="false">Light</button>
+            </div>
+          </div>
+
+          <label class="toggle-row" for="compact-rows-toggle">
+            <div>
+              <div class="field-label">Compact rows</div>
+              <div class="field-hint">Tighter vertical density in the queue list</div>
+            </div>
+            <input id="compact-rows-toggle" class="switch-input" type="checkbox" />
+          </label>
+        </section>
+
+        <!-- Section: Companion -->
+        <section class="drawer-section">
+          <div class="section-heading">Companion</div>
+
+          <div class="field-row">
+            <span class="field-label">Native helper</span>
+            <span class="status-pill status-neutral" id="native-helper-status">Unchecked</span>
+          </div>
+          <p class="section-note" id="native-helper-note">Check whether Chrome/Edge can wake the local backend via <code>com.ytdl.companion</code>.</p>
+          <div class="field-actions">
+            <button class="mini-btn mini-btn-accent" id="check-native-helper-btn" type="button">Re-test Helper</button>
+          </div>
+        </section>
       </div>
-    </section>
 
-    <section class="folder-bar" aria-label="Quick actions">
-      <button class="btn btn-secondary" id="open-folder-btn" type="button">Open Folder</button>
-      <button class="btn btn-secondary" id="copy-folder-btn" type="button">Copy Path</button>
-      <button class="btn btn-ghost" id="clear-done-btn" type="button">Clear Done</button>
-    </section>
-
-    <nav class="filter-tabs" role="tablist" aria-label="Filter jobs">
-      <button class="filter-tab active" data-filter="all" type="button" role="tab" aria-selected="true">All</button>
-      <button class="filter-tab" data-filter="active" type="button" role="tab" aria-selected="false">Active</button>
-      <button class="filter-tab" data-filter="done" type="button" role="tab" aria-selected="false">Done</button>
-      <button class="filter-tab" data-filter="error" type="button" role="tab" aria-selected="false">Failed</button>
-    </nav>
-
-    <main class="job-list" id="job-list" aria-live="polite">
-      <div class="empty-state">
-        <div class="empty-title">No downloads yet</div>
-        <p class="empty-text">Open a YouTube or YouTube Music video/playlist and click <strong>Download</strong>.</p>
+      <div class="drawer-credit">
+        Built by <a class="credit-link" href="https://github.com/sithumdevx" target="_blank" rel="noopener noreferrer">Sithum Thilina</a>
       </div>
-    </main>
 
-    <footer class="toast hidden" id="toast" role="status"></footer>
+      <div class="drawer-footer">
+        <button class="btn btn-ghost" id="settings-reset-btn" type="button">Reset</button>
+        <div class="drawer-footer-right">
+          <button class="btn btn-ghost" id="settings-cancel-btn" type="button">Close</button>
+          <button class="btn btn-primary" id="save-settings-btn" type="button">Save</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
   <script src="shared/url-utils.js"></script>

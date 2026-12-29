@@ -7,6 +7,9 @@ from pydantic import BaseModel, Field
 ItemStatus = Literal["queued", "downloading", "merging", "done", "error", "cancelled"]
 JobStatus = Literal["queued", "downloading", "merging", "done", "error", "partial", "cancelled"]
 MediaMode = Literal["video", "audio"]
+ContainerFormat = Literal["mp4", "mkv", "webm", "mov", "mp3", "wav"]
+VideoContainerFormat = Literal["mp4", "mkv", "webm", "mov"]
+AudioContainerFormat = Literal["mp3", "wav"]
 
 
 class ProbeRequest(BaseModel):
@@ -18,7 +21,7 @@ class FormatOption(BaseModel):
     id: str
     mode: MediaMode
     label: str
-    container: str
+    container: ContainerFormat
     height: int | None = None
     fps: float | None = None
     audio_bitrate_kbps: int | None = None
@@ -109,7 +112,7 @@ class JobState(BaseModel):
     mode: MediaMode
     format_id: str
     format_label: str
-    container: str
+    container: ContainerFormat
     output_dir: str
     status: JobStatus
     progress: float = 0.0

@@ -212,6 +212,13 @@ class DownloadQueueManager:
         entries: list[dict[str, str | None]],
         subfolder: str | None = None,
     ) -> JobState:
+        allowed_containers = {"mp4", "mkv", "webm", "mov", "mp3", "wav"}
+        if format_spec.container not in allowed_containers:
+            raise ValueError(f"Unsupported output container: {format_spec.container}")
+        if format_spec.mode == "video" and format_spec.container not in {"mp4", "mkv", "webm", "mov"}:
+            raise ValueError("Video downloads must use MP4, MKV, WEBM, or MOV.")
+        if format_spec.mode == "audio" and format_spec.container not in {"mp3", "wav"}:
+            raise ValueError("Audio downloads must use MP3 or WAV.")
         now = _utc_now_iso()
         job_id = uuid.uuid4().hex[:12]
         output_dir = self._config.ensure_output_dir()

@@ -17,6 +17,11 @@
   const TOAST_ID = "ytdl-local-toast";
   const NAV_EVENT_NAME = "ytdl-location-change";
 
+  const STORAGE_KEYS = {
+    THEME_MODE: "ytdl_theme_mode",
+    AUDIO_PREF: "ytdl_audio_pref"
+  };
+
   const state = {
     currentNavKey: "",
     context: null,
@@ -26,6 +31,8 @@
     downloadAllPlaylist: false,
     activeTab: "video",
     busyFormatId: null,
+    themeMode: "dark",
+    audioPref: "mp3",
     banner: null, // { type: "info"|"success"|"error", title: string, message: string }
     observer: null,
     debounceTimer: null,
@@ -175,11 +182,58 @@
   }
 
   function detectThemeIsLight() {
+    if (state.themeMode === "light") return true;
+    if (state.themeMode === "dark") return false;
     const html = document.documentElement;
     if (html && !html.hasAttribute("dark") && location.hostname !== "music.youtube.com") {
       return true;
     }
     return false;
+  }
+
+  function applyStoredPreferences() {
+    const root = document.getElementById(BTN_ROOT_ID);
+    if (root) root.classList.toggle("ytdl-light", detectThemeIsLight());
+    const pop = document.getElementById(POPOVER_ID);
+    if (pop) pop.classList.toggle("ytdl-light", detectThemeIsLight());
+  }
+
+  function loadStoredPreferences() {
+    if (
+      typeof chrome === "undefined" ||
+      !chrome.storage ||
+      !chrome.storage.local ||
+      typeof chrome.storage.local.get !== "function"
+    ) {
+      return;
+    }
+    try {
+      chrome.storage.local.get([STORAGE_KEYS.THEME_MODE, STORAGE_KEYS.AUDIO_PREF], (res) => {
+        if (!res) return;
+        if (res[STORAGE_KEYS.THEME_MODE]) {
+          state.themeMode =
+            res[STORAGE_KEYS.THEME_MODE] === "light" ? "light" : "dark";
+        }
+        if (res[STORAGE_KEYS.AUDIO_PREF] === "mp3" || res[STORAGE_KEYS.AUDIO_PREF] === "wav") {
+          state.audioPref = res[STORAGE_KEYS.AUDIO_PREF];
+        }
+        applyStoredPreferences();
+      });
+      if (chrome.storage.onChanged && typeof chrome.storage.onChanged.addListener === "function") {
+        chrome.storage.onChanged.addListener((changes, area) => {
+          if (area !== "local" || !changes) return;
+          if (changes[STORAGE_KEYS.THEME_MODE] && changes[STORAGE_KEYS.THEME_MODE].newValue) {
+            state.themeMode =
+              changes[STORAGE_KEYS.THEME_MODE].newValue === "light" ? "light" : "dark";
+          }
+          if (changes[STORAGE_KEYS.AUDIO_PREF] && changes[STORAGE_KEYS.AUDIO_PREF].newValue) {
+            state.audioPref =
+              changes[STORAGE_KEYS.AUDIO_PREF].newValue === "wav" ? "wav" : "mp3";
+          }
+          applyStoredPreferences();
+        });
+      }
+    } catch (_) {}
   }
 
   function buildButtonRoot(context, mountMode) {
@@ -434,7 +488,7 @@
   function renderPopoverHeader(pop, titleText, subtitleText) {
     const header = el("div", "ytdl-pop-header");
     const info = el("div", "ytdl-pop-title-wrap");
-    info.appendChild(el("div", "ytdl-pop-title", titleText || "Local Downloader"));
+    info.appendChild(el("div", "ytdl-pop-title", titleText || "Downloder"));
     if (subtitleText) {
       info.appendChild(el("div", "ytdl-pop-subtitle", subtitleText));
     }
@@ -713,6 +767,9 @@
       el("span", `ytdl-fmt-badge ytdl-fmt-${containerKey || "default"}`, containerLabel)
     );
     labelLine.appendChild(el("span", "ytdl-format-label", opt.label));
+    if (opt.mode === "audio" && containerKey === state.audioPref) {
+      labelLine.appendChild(el("span", "ytdl-pref-pill", "Preferred"));
+    }
     left.appendChild(labelLine);
 
     const metaLine = el("div", "ytdl-format-meta");
@@ -905,7 +962,7 @@
     const audioTab = el(
       "button",
       `ytdl-tab${state.activeTab === "audio" ? " ytdl-tab-active" : ""}`,
-      "Audio (MP3 / M4A)"
+      "Audio (MP3 / WAV)"
     );
     audioTab.type = "button";
     audioTab.setAttribute("role", "tab");
@@ -1130,6 +1187,7 @@
   window.addEventListener("popstate", handleNavigation);
   window.addEventListener(NAV_EVENT_NAME, handleNavigation);
 
+  loadStoredPreferences();
   patchHistoryApi();
   syncButtonInjection();
   startObserver();

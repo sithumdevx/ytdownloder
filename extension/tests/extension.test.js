@@ -8,6 +8,30 @@ const vm = require("node:vm");
 
 const utils = require("../shared/url-utils.js");
 
+test("Downloder branding exposes Dark/Light and MP3/WAV plus MP4/MKV/WEBM/MOV controls", () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "manifest.json"), "utf8")
+  );
+  const popupHtml = fs.readFileSync(
+    path.join(__dirname, "..", "popup.html"),
+    "utf8"
+  );
+
+  assert.equal(manifest.name, "Downloder");
+  assert.equal(manifest.action.default_title, "Downloder");
+  assert.match(popupHtml, />Downloder</);
+  assert.equal((popupHtml.match(/data-theme-mode=/g) || []).length, 4);
+  assert.doesNotMatch(popupHtml, /Aurora|OLED|M4A|MP3 \/ M4A/);
+  assert.match(popupHtml, /Dark<\/button>/);
+  assert.match(popupHtml, /Light<\/button>/);
+  assert.match(popupHtml, />MP3<\/button>/);
+  assert.match(popupHtml, />WAV<\/button>/);
+  assert.match(popupHtml, />MP4<\/button>/);
+  assert.match(popupHtml, />MKV<\/button>/);
+  assert.match(popupHtml, />WEBM<\/button>/);
+  assert.match(popupHtml, />MOV<\/button>/);
+});
+
 test("url-utils parses watch, playlist, watch+list, music, and short URLs", () => {
   const watch = utils.parsePageContext("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12");
   assert.equal(watch.kind, "video");
@@ -1864,6 +1888,199 @@ test("content.js renders format badges, bitrate tags, sticky footer pills, and a
   assert.match(body.querySelector(".ytdl-format-meta").allText(), /ffmpeg ready/);
   assert.match(body.querySelector(".ytdl-pop-footer").allText(), /Online/);
   assert.match(body.querySelector(".ytdl-pop-footer").allText(), /ffmpeg ready/);
+});
+
+test("popup.js settings drawer handles theme/audio prefs, concurrency slider sync, unsaved badge, and helper ping", async () => {
+  class MockEl {
+    constructor(tag, id = "") {
+      this.tagName = String(tag || "div").toUpperCase();
+      this.id = id;
+      this.className = "";
+      this.textContent = "";
+      this.value = "";
+      this.disabled = false;
+      this.style = {};
+      this.children = [];
+      this.parentNode = null;
+      this.attrs = new Map();
+      this._listeners = new Map();
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => cls.forEach((c) => this.classList._set.add(c)),
+        remove: (...cls) => cls.forEach((c) => this.classList._set.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) {
+            if (this.classList._set.has(c)) this.classList._set.delete(c);
+            else this.classList._set.add(c);
+          } else if (force) this.classList._set.add(c);
+          else this.classList._set.delete(c);
+        },
+        contains: (c) => this.classList._set.has(c)
+      };
+    }
+    get firstChild() { return this.children[0] || null; }
+    appendChild(ch) { ch.parentNode = this; this.children.push(ch); return ch; }
+    removeChild(ch) {
+      const idx = this.children.indexOf(ch);
+      if (idx >= 0) { this.children.splice(idx, 1); ch.parentNode = null; }
+      return ch;
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    addEventListener(name, fn) {
+      const arr = this._listeners.get(name) || [];
+      arr.push(fn);
+      this._listeners.set(name, arr);
+    }
+    async emit(name) {
+      for (const fn of this._listeners.get(name) || []) await fn({});
+    }
+    async click() { return this.emit("click"); }
+  }
+
+  const ids = [
+    "backend-status", "backend-meta", "runtime-chips", "offline-card",
+    "offline-status-text", "start-helper-btn", "recheck-health-btn",
+    "setup-command-code", "copy-setup-cmd-btn", "runtime-warnings",
+    "error-banner", "error-banner-text", "error-banner-close",
+    "settings-toggle", "settings-backdrop", "settings-panel", "settings-close",
+    "settings-cancel-btn", "unsaved-indicator", "output-dir-input",
+    "settings-copy-path-btn", "settings-reset-dir-btn", "concurrency-slider",
+    "concurrency-input", "concurrency-hint", "native-helper-status",
+    "native-helper-note", "check-native-helper-btn", "save-settings-btn",
+    "open-folder-btn", "copy-folder-btn", "clear-done-btn", "stat-active",
+    "stat-queued", "stat-done", "stat-error", "overall-pct", "overall-bar",
+    "job-list", "toast"
+  ];
+  const byId = new Map();
+  for (const id of ids) {
+    const node = new MockEl("div", id);
+    if (["settings-panel", "settings-backdrop", "unsaved-indicator", "offline-card"].includes(id)) {
+      node.classList.add("hidden");
+    }
+    byId.set(id, node);
+  }
+
+  const themeBtns = ["dark", "light"].map((mode) => {
+    const b = new MockEl("button");
+    b.setAttribute("data-theme-mode", mode);
+    return b;
+  });
+  const audioBtns = ["mp3", "wav"].map((pref) => {
+    const b = new MockEl("button");
+    b.setAttribute("data-audio-pref", pref);
+    return b;
+  });
+  const videoBtns = ["mp4", "mkv", "webm", "mov"].map((pref) => {
+    const b = new MockEl("button");
+    b.setAttribute("data-video-pref", pref);
+    return b;
+  });
+
+  const htmlRoot = new MockEl("html");
+  const store = {};
+  let lastConfigPayload = null;
+  let pingCalls = 0;
+
+  const context = {
+    globalThis: null,
+    YTDLUrlUtils: utils,
+    document: {
+      documentElement: htmlRoot,
+      getElementById: (id) => byId.get(id) || null,
+      createElement: (tag) => new MockEl(tag),
+      querySelectorAll: (sel) => {
+        if (sel === "[data-theme-mode]") return themeBtns;
+        if (sel === "[data-audio-pref]") return audioBtns;
+        if (sel === "[data-video-pref]") return videoBtns;
+        return [];
+      }
+    },
+    window: { addEventListener() {} },
+    navigator: { clipboard: { writeText: async () => {} } },
+    EventSource: class { addEventListener() {} close() {} },
+    chrome: {
+      storage: {
+        local: {
+          get: (_keys, cb) => cb({ ...store }),
+          set: (vals, cb) => { Object.assign(store, vals); if (cb) cb(); }
+        }
+      },
+      runtime: {
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          if (msg.type === "CHECK_HEALTH") {
+            cb({
+              ok: true,
+              data: {
+                status: "ok",
+                runtime: { ready: true, warnings: [], yt_dlp: { version: "2026.12.12", available: true }, ffmpeg: { available: true } },
+                config: { output_dir: "C:\\Downloads\\YT", max_concurrency: 2, max_concurrency_limit: 6 }
+              }
+            });
+          } else if (msg.type === "GET_JOBS") {
+            cb({ ok: true, data: { jobs: [], summary: { active_items: 0, queued_items: 0, done_items: 0, error_items: 0, overall_progress: 0 } } });
+          } else if (msg.type === "UPDATE_CONFIG") {
+            lastConfigPayload = msg.payload;
+            cb({ ok: true, data: { output_dir: msg.payload.output_dir, max_concurrency: msg.payload.max_concurrency, max_concurrency_limit: 6 } });
+          } else if (msg.type === "PING_NATIVE_HOST") {
+            pingCalls += 1;
+            cb({ ok: true, action: "ping", backend_running: true });
+          } else {
+            cb({ ok: true, data: {} });
+          }
+        }
+      }
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    console: { info() {}, error() {}, warn() {}, log() {} }
+  };
+  context.globalThis = context;
+
+  const popupCode = fs.readFileSync(path.join(__dirname, "..", "popup.js"), "utf8");
+  vm.runInNewContext(popupCode, context);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(htmlRoot.getAttribute("data-theme"), "dark");
+  assert.equal(byId.get("unsaved-indicator").classList.contains("hidden"), true);
+
+  // Open slide-over drawer
+  await byId.get("settings-toggle").click();
+  assert.equal(byId.get("settings-panel").classList.contains("hidden"), false);
+  assert.equal(byId.get("settings-backdrop").classList.contains("hidden"), false);
+
+  // Switch theme to Light, choose WAV/MKV, and set the slider to 8 (clamped to backend limit 6)
+  await themeBtns[1].click();
+  await audioBtns[0].click();
+  await audioBtns[1].click();
+  await videoBtns[1].click();
+  byId.get("concurrency-slider").value = "8";
+  await byId.get("concurrency-slider").emit("input");
+
+  assert.equal(htmlRoot.getAttribute("data-theme"), "light");
+  assert.equal(byId.get("concurrency-input").value, "6");
+  assert.equal(byId.get("unsaved-indicator").classList.contains("hidden"), false, "unsaved badge must show");
+
+  // Ping Native Helper
+  await byId.get("check-native-helper-btn").click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pingCalls, 1);
+  assert.equal(byId.get("native-helper-status").textContent, "Online");
+
+  // Save settings -> persists to chrome.storage.local + posts clamped config + closes drawer + toast
+  await byId.get("save-settings-btn").click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(store.ytdl_theme_mode, "light");
+  assert.equal(store.ytdl_audio_pref, "wav");
+  assert.equal(store.ytdl_video_pref, "mkv");
+  assert.equal(lastConfigPayload.max_concurrency, 6);
+  assert.equal(byId.get("unsaved-indicator").classList.contains("hidden"), true);
+  assert.equal(byId.get("settings-panel").classList.contains("hidden"), true);
+  assert.equal(byId.get("toast").textContent, "Settings saved.");
 });
 
 test("extension JS files contain zero unsafe DOM/eval sinks", () => {
