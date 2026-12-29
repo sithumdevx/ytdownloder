@@ -1,6 +1,6 @@
 # Downloder
 
-A local Chrome/Edge extension and FastAPI backend for selecting and downloading YouTube or YouTube Music media. The extension runs the UI in the browser; the backend in `backend/` accepts those requests, passes them to `yt-dlp`, and uses `ffmpeg` for formats that require merging or audio conversion.
+A local Chrome/Edge extension and FastAPI backend for selecting and downloading media from YouTube, YouTube Music, TikTok, Facebook, Instagram, X (Twitter), and supported direct post/video pages. The extension runs the UI in the browser; the backend in `backend/` accepts those requests, passes them to `yt-dlp`, and uses `ffmpeg` for muxing or audio/video conversion.
 
 The backend binds strictly to `127.0.0.1:8765`. It does not expose a public server.
 
@@ -8,7 +8,7 @@ The backend binds strictly to `127.0.0.1:8765`. It does not expose a public serv
 
 ```mermaid
 flowchart LR
-    YT["YouTube / YouTube Music page"]
+    SITES["YouTube / YT Music / TikTok / Facebook / Instagram / X"]
     EXT["extension/<br/>MV3 content script + popup + service worker"]
     HOST["native-host/<br/>com.ytdl.companion (stdio)"]
     TASK["Windows Task Scheduler<br/>at logon · hidden · restart on failure"]
@@ -16,7 +16,7 @@ flowchart LR
     YTDLP["yt-dlp"]
     FF["ffmpeg + ffprobe"]
 
-    YT <--> |in-page UI & SPA navigation| EXT
+    SITES <--> |in-page UI & SPA navigation| EXT
     EXT <--> |HTTP JSON + SSE at /events| API
     EXT -.-> |ping / start_backend| HOST
     HOST -.-> |detached pythonw.exe spawn| API
@@ -25,7 +25,7 @@ flowchart LR
     YTDLP --> FF
 ```
 
-- `extension/` (Manifest V3): injects the in-page **Download** button and popover on YouTube/YouTube Music, manages the queue popup, and routes API + Native Messaging calls through `extension/background.js`.
+- `extension/` (Manifest V3): injects a non-duplicating **Download** button and popover on YouTube/YouTube Music and supported TikTok, Facebook, Instagram, X/Twitter pages, manages the queue popup, and routes API + Native Messaging calls through `extension/background.js`.
 - `backend/run.py`: starts the Uvicorn/FastAPI application on `127.0.0.1:8765`. When launched silently via `pythonw.exe` (no console), stdout/stderr are automatically redirected to `%LOCALAPPDATA%\LocalYouTubeDownloader\backend.log`.
 - `backend/app/ytdlp_service.py` & `backend/app/queue_manager.py`: handle probing, HTTP 403 fallback profiles, concurrent download workers, and SSE progress updates.
 - `installer/install-windows.ps1` & `installer/uninstall-windows.ps1`: automate desktop Python 3.13 detection (skipping `WindowsApps` Store aliases), `.venv` setup, `ffmpeg` discovery, per-user Scheduled Task registration, and Native Messaging host registration for Chrome & Edge.
@@ -34,8 +34,11 @@ flowchart LR
 ## Key Features
 
 - **Silent Auto-Start Local Companion** on Windows via a per-user Scheduled Task (`at logon`, hidden window, restart-on-failure, no admin required).
-- **One-Click Recovery ("Start Helper")** in both the popup and the YouTube popover when `127.0.0.1:8765` is offline—wakes the backend via Native Messaging if registered, polls until `ONLINE`, and displays a copyable setup command fallback.
-- Download button injected on YouTube and YouTube Music watch pages and playlist views without duplicates across SPA navigation.
+- **One-Click Recovery ("Start Helper")** in both the popup and the in-page popover when `127.0.0.1:8765` is offline—wakes the backend via Native Messaging if registered, polls until `ONLINE`, and displays a copyable setup command fallback.
+- Download button injected on YouTube/YouTube Music and supported TikTok, Facebook, Instagram, X/Twitter post, reel, video, and watch views without duplicates across SPA navigation.
+- YouTube and YouTube Music keep the button anchored in their inline action-bar flow. TikTok, Facebook, Instagram, and X use a pointer-draggable floating button; position is remembered per hostname in `chrome.storage.local`.
+- Dark and Light themes are available from the popup header and Settings drawer.
+- The popup keeps `yt-dlp <version>` and `ffmpeg ready` / `ffmpeg missing` pills below the header, plus a clear **Activity** block for active, queued, done, and failed items with overall progress and folder/clear actions.
 - Quality and audio popover with MP4, MKV, WEBM, and MOV video containers plus MP3 and WAV audio outputs. Formats that need muxing or conversion are marked when `ffmpeg` is unavailable.
 - Playlist batch queues (up to 200 entries per job) with partial-success status, per-item progress, cancel/retry controls, and **Retry Failed** scoped strictly to error items.
 - Live progress through `GET /events` Server-Sent Events, with a 2-second polling fallback in the popup.
@@ -65,7 +68,7 @@ Close and reopen PowerShell after installing Python or `ffmpeg`.
 2. Enable **Developer mode**.
 3. Click **Load unpacked** and select this repository's `extension/` directory.
 4. Copy the extension's **ID** (32 lowercase letters shown under the extension name).
-5. Open the extension's **Details** page and verify **Site access** covers YouTube and YouTube Music.
+5. Open the extension's **Details** page and verify **Site access** covers YouTube, YouTube Music, TikTok, Facebook, Instagram, X, and Twitter.
 6. Pin **Downloder** to the toolbar.
 
 ### Step 2: Run the Windows installer
@@ -148,7 +151,7 @@ These variables are read by `backend/app/config.py`, `backend/app/ytdlp_service.
 | `YTDL_MAX_CONCURRENCY` | `2`; range `1-6` | Maximum number of queue workers. |
 | `YTDL_FFMPEG_PATH` | Automatic detection | Directory or exact `ffmpeg.exe` path. |
 | `YTDL_CONCURRENT_FRAGMENTS` | `2`; range `1-8` | Number of yt-dlp concurrent fragments. |
-| `YTDL_PLAYER_CLIENTS` | None | Comma-separated player clients prepended as a custom fallback profile (e.g. `tv_downgraded,web`). |
+| `YTDL_PLAYER_CLIENTS` | None | Comma-separated YouTube player clients prepended as a custom fallback profile (e.g. `tv_downgraded,web`). This is ignored for TikTok, Facebook, Instagram, and X routing. |
 | `YTDL_COOKIES_FILE` | None | Path to a Netscape-format cookies file (takes precedence over `YTDL_COOKIES_FROM_BROWSER`). |
 | `YTDL_COOKIES_FROM_BROWSER` | None | Browser/profile in yt-dlp form (e.g. `edge` or `chrome:Default`). |
 | `YTDL_USER_AGENT` | None | Replaces the `User-Agent` HTTP header sent by yt-dlp. |
@@ -168,7 +171,7 @@ YouTube Mix/radio playlist IDs start with `RD` (including `RDMM` and `RDAM`). Th
 
 ### `HTTP_403_FORBIDDEN`
 
-The backend retries across fallback player profiles and returns `HTTP_403_FORBIDDEN` if the stream remains rejected. Recommended checks:
+YouTube requests retry across fallback player profiles; non-YouTube domains use the platform extractor without YouTube-specific player overrides. The backend returns `HTTP_403_FORBIDDEN` for stream/CDN denial and separate auth/private messages when login or restricted-account access is required. Recommended checks:
 
 1. Upgrade `yt-dlp`:
    ```powershell
@@ -176,8 +179,8 @@ The backend retries across fallback player profiles and returns `HTTP_403_FORBID
    .\.venv\Scripts\python.exe -m pip install -U yt-dlp
    ```
 2. Restart the backend (stop/start `LocalYouTubeDownloaderBackend` in Task Scheduler or restart `backend/run.py`).
-3. Configure `YTDL_COOKIES_FILE` or `YTDL_COOKIES_FROM_BROWSER` if your session is required.
-4. Wait and retry if YouTube/CDN access is temporarily restricted.
+3. Configure `YTDL_COOKIES_FILE` or `YTDL_COOKIES_FROM_BROWSER` if authentication or a browser session is required.
+4. Wait and retry if platform/CDN access is temporarily restricted.
 
 ### Stale `PATH` after installing `ffmpeg`
 
@@ -210,4 +213,4 @@ node --check extension/popup.js
 
 ## Personal Use and Terms
 
-This project is intended for personal use and for material you are authorized to download. Respect YouTube and YouTube Music terms, applicable copyright rules, channel restrictions, member-only/private content, and local laws. The software does not bypass DRM, CAPTCHA, or authentication challenges.
+This project is intended for personal use and for material you are authorized to download. Respect YouTube, YouTube Music, TikTok, Facebook, Instagram, X/Twitter terms, applicable copyright rules, creator/channel restrictions, private/restricted content, and local laws. The software does not bypass DRM, CAPTCHA, or authentication challenges.
