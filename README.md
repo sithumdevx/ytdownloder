@@ -1,164 +1,221 @@
 # Local YouTube & YouTube Music Downloader
 
-A local-only two-part workspace combining:
+A local Chrome/Edge extension and FastAPI backend for selecting and downloading YouTube or YouTube Music media. The extension runs the user interface in the browser; the backend in `backend/` accepts those requests, passes them to `yt-dlp`, and uses `ffmpeg` for formats that require merging or audio conversion.
 
-1. **`backend/`** — Python FastAPI server bound strictly to `127.0.0.1:8765`, using `yt-dlp` and `ffmpeg` for probing, downloading, merging, and audio conversion with configurable concurrency, cancel/retry queues, safe filename sanitization, and SSE + polling progress updates.
-2. **`extension/`** — Manifest V3 browser extension for Chrome and Edge that injects a non-duplicating **Download** button on `youtube.com/watch`, `music.youtube.com/watch`, and playlist views, plus a full queue popup with per-item progress bars, retry controls, and copy/open folder actions.
+The backend binds only to `127.0.0.1:8765`. It does not expose a public server.
 
----
+## Architecture
 
-## Security & Scope
+```mermaid
+flowchart LR
+    YT["YouTube / YouTube Music page"]
+    EXT["extension/<br/>Manifest V3 content script + popup"]
+    API["FastAPI backend<br/>127.0.0.1:8765"]
+    YTDLP["yt-dlp"]
+    FF["ffmpeg + ffprobe"]
 
-- **Localhost only:** Server binds exclusively to `127.0.0.1:8765` (never `0.0.0.0`).
-- **Restricted CORS & Origin guard:** Only `chrome-extension://` and `edge-extension://` origins are allowed; arbitrary websites sending `Origin: https://...` receive `403 Forbidden`.
-- **URL allowlist:** Only `http`/`https` URLs on `youtube.com`, `music.youtube.com`, `youtu.be`, and `youtube-nocookie.com` are accepted.
-- **No shell injection:** Uses the `yt_dlp.YoutubeDL` Python API directly and safe OS folder opening (`os.startfile` / `subprocess.Popen(..., shell=False)`).
-- **Safe filenames & paths:** Strips illegal Windows/POSIX characters, control chars, path traversal (`..`), and reserved device names (`CON`, `NUL`, `COM1`, etc.); verifies all file/folder operations stay strictly inside the configured output directory.
-- **Trusted Types & XSS safe DOM:** Extension builds UI exclusively with `document.createElement` and `textContent` (zero `innerHTML` with dynamic data).
-- **No DRM or CAPTCHA bypass:** Standard `yt-dlp` public stream access only.
+    YT <--> |in-page UI and SPA navigation| EXT
+    EXT <--> |HTTP JSON + SSE at /events| API
+    API --> YTDLP
+    YTDLP --> FF
+```
 
----
+- `extension/manifest.json` is Manifest V3. It injects `shared/url-utils.js` and `content.js` into YouTube and YouTube Music pages and supplies a toolbar popup.
+- `extension/background.js` owns requests to the backend and forwards probe, download, queue, retry, cancel, and health operations.
+- `backend/run.py` starts the Uvicorn/FastAPI application on `127.0.0.1:8765`.
+- `backend/app/ytdlp_service.py` performs probing and downloads. `backend/app/queue_manager.py` manages concurrent workers and queue state.
 
-## Prerequisites
+## Key Features
 
-- **Python 3.10+** (verified on Python 3.14)
-- **ffmpeg** (required for merging adaptive HD video/audio streams and converting audio to MP3/M4A)
-- **Google Chrome** or **Microsoft Edge** (Chromium)
+- Download button injected on YouTube and YouTube Music watch pages and playlist views.
+- SPA navigation support for `pushState`, `yt-navigate-finish`, and YouTube Music track changes, without duplicate injected buttons.
+- Quality and audio popover with video resolutions and MP3/M4A options. Formats that need merging or conversion are marked when `ffmpeg` is unavailable.
+- Playlist batch queues, up to 200 entries per job. A failed item does not stop the rest of the playlist.
+- Queue jobs in the popup with partial-success status, per-item progress, cancel/retry controls, and **Retry Failed** for error items only.
+- Live progress through `GET /events` Server-Sent Events, with a 2-second polling fallback in the popup.
+- HTTP 403 fallback profiles: `visionos`, `web_safari`, `mweb`, and `android_vr` are tried after the default yt-dlp profile. Partial downloads are cleaned before a fallback retry.
+- Windows-aware `ffmpeg` discovery through `PATH`, the explicit `YTDL_FFMPEG_PATH`, WinGet Links/packages, Scoop, Chocolatey, and common install folders.
+- Windows Security and Python Store-alias guidance below for environments that block `.venv` executables or place `python.exe` under `WindowsApps`.
 
-### Install `ffmpeg`
+## Quick Start
 
-**Windows (PowerShell):**
+### Windows prerequisites
+
+- Python 3.13
+- `ffmpeg`
+- Google Chrome or Microsoft Edge
+- Node.js only if running the extension tests
+
+Install `ffmpeg` with WinGet:
+
 ```powershell
 winget install Gyan.FFmpeg
 ```
-After installing, **restart your terminal** so `PATH` refreshes, then verify:
+
+Close and reopen PowerShell after installation. Verify it and Python:
+
 ```powershell
 ffmpeg -version
+py -3.13 --version
 ```
 
-**macOS:**
-```bash
-brew install ffmpeg
+If `YTDL_FFMPEG_PATH` is needed instead of changing `PATH`, set it to either the `ffmpeg.exe` file or the directory containing `ffmpeg.exe` and `ffprobe.exe`:
+
+```powershell
+$env:YTDL_FFMPEG_PATH = "C:\path\to\ffmpeg\bin"
 ```
 
-**Linux (Ubuntu/Debian):**
-```bash
-sudo apt update && sudo apt install ffmpeg
-```
+### Create and run the backend
 
----
+Run these commands from the repository root:
 
-## Backend Setup (`backend/`)
-
-**Windows (PowerShell):**
 ```powershell
 cd backend
-python -m venv .venv
+py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python run.py
 ```
 
-**macOS / Linux:**
-```bash
+Keep this terminal running. The backend should report:
+
+- Host: `127.0.0.1`
+- Port: `8765`
+- Output directory: `%USERPROFILE%\Downloads\YouTubeDownloader` by default
+- A current `yt-dlp` version and an available `ffmpeg`
+
+If PowerShell blocks virtual-environment activation, allow the activation script only for the current process:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+You can start the backend without activation by using the virtual environment executable directly:
+
+```powershell
 cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+.\.venv\Scripts\python.exe run.py
+```
+
+### Load the extension
+
+1. Start `backend/run.py`.
+2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
+3. Enable **Developer mode**.
+4. Click **Load unpacked**.
+5. Select this repository's `extension/` directory.
+6. Open the extension's **Details** page and enable **Site access** for YouTube and YouTube Music (for example, **On all sites** or the matching specific-site option).
+7. Pin **Local YouTube Downloader** to the browser toolbar.
+
+If Chrome or Edge was open before the extension was loaded or changed, reload the unpacked extension and reload the YouTube tab.
+
+### Use the downloader
+
+Open a YouTube/YouTube Music watch page or playlist, click the injected **Download** button, choose a quality or audio format, and optionally enable **Download All in Playlist**. Open the extension popup to track or control the queue.
+
+## Configuration
+
+### Environment variables
+
+Set variables in PowerShell before starting `backend/run.py`. These variables are read by `backend/app/ytdlp_service.py`, `backend/app/config.py`, or `backend/app/runtime_checks.py`.
+
+| Variable | Default / accepted values | Purpose |
+| --- | --- | --- |
+| `YTDL_OUTPUT_DIR` | `%USERPROFILE%\Downloads\YouTubeDownloader` | Absolute download directory. The popup can also update it through `POST /config`. |
+| `YTDL_MAX_CONCURRENCY` | `2`; range `1-6` | Maximum number of queue workers. |
+| `YTDL_FFMPEG_PATH` | Automatic detection | Directory or exact `ffmpeg.exe` path. |
+| `YTDL_CONCURRENT_FRAGMENTS` | `2`; range `1-8` | Number of yt-dlp concurrent fragments. |
+| `YTDL_PLAYER_CLIENTS` | None | Comma-separated player clients prepended as a custom fallback profile, for example `tv_downgraded,web`. |
+| `YTDL_COOKIES_FILE` | None | Path to a Netscape-format cookies file. yt-dlp uses it only when the file exists. |
+| `YTDL_COOKIES_FROM_BROWSER` | None | Browser/profile in yt-dlp form, for example `edge` or `chrome:Default`. |
+| `YTDL_USER_AGENT` | None | Replaces the `User-Agent` HTTP header sent by yt-dlp. |
+| `YTDL_REMOTE_COMPONENTS` | None | Comma-separated list passed to yt-dlp, for example `ejs:github,ejs:npm`. |
+
+Example PowerShell session:
+
+```powershell
+$env:YTDL_FFMPEG_PATH = "C:\ffmpeg\bin"
+$env:YTDL_CONCURRENT_FRAGMENTS = "4"
+$env:YTDL_PLAYER_CLIENTS = "tv_downgraded,web"
+$env:YTDL_COOKIES_FROM_BROWSER = "edge"
+$env:YTDL_USER_AGENT = "Mozilla/5.0"
+$env:YTDL_REMOTE_COMPONENTS = "ejs:github"
 python run.py
 ```
 
-Optional environment variables:
-- `YTDL_OUTPUT_DIR` — default download folder (defaults to `~/Downloads/YouTubeDownloader`)
-- `YTDL_MAX_CONCURRENCY` — worker count `1`–`6` (defaults to `2`)
+`YTDL_COOKIES_FILE` takes precedence if both cookie settings are present.
 
-### Backend API Endpoints
+## Troubleshooting
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `GET` | `/health` | Server health, `yt-dlp` version/outdated check, `ffmpeg` check, config & queue summary |
-| `GET` / `POST` | `/config` | Read or update `output_dir` and `max_concurrency` (1–6) |
-| `POST` | `/probe` | Probe a video or playlist URL for video qualities, MP3/M4A options, estimated sizes, and playlist metadata |
-| `POST` | `/download` | Queue a single video or playlist job (`download_playlist: true`) |
-| `GET` | `/jobs` | Poll all jobs, overall progress, and per-item states |
-| `GET` | `/jobs/{job_id}` | Poll a single job |
-| `GET` | `/events` | SSE stream emitting `event: snapshot` updates + heartbeats |
-| `POST` | `/jobs/{job_id}/cancel` | Cancel queued/active items in a job |
-| `POST` | `/jobs/{job_id}/items/{item_id}/cancel` | Cancel a single item |
-| `POST` | `/jobs/{job_id}/retry` | Retry failed/cancelled items in a job |
-| `POST` | `/jobs/{job_id}/items/{item_id}/retry` | Retry a single item |
-| `DELETE` | `/jobs/{job_id}` | Remove a job from the queue list |
-| `POST` | `/jobs/clear-completed` | Remove all completed/cancelled jobs |
-| `POST` | `/open-folder` | Open the output folder (validated to remain inside `output_dir`) |
+### Mix / RD playlists
 
----
+YouTube Mix/radio playlist IDs start with `RD`, including `RDMM` and `RDAM` IDs. The validator marks these as unsupported for full batch download because they are dynamic. The popover clears the playlist toggle and downloads the current single track instead.
 
-## Loading the Unpacked Extension (`extension/`)
+### `HTTP_403_FORBIDDEN`
 
-1. Start the backend first (`python backend/run.py`).
-2. Open Chrome (`chrome://extensions`) or Edge (`edge://extensions`).
-3. Enable **Developer mode** (toggle in the top-right on Chrome / left sidebar on Edge).
-4. Click **Load unpacked**.
-5. Select the **`extension/`** directory inside this workspace.
-6. Pin **Local YouTube Downloader** to the toolbar for quick access to the queue popup.
+The backend retries probes and downloads across fallback player profiles and returns `HTTP_403_FORBIDDEN` if the stream remains rejected. Recommended checks:
 
-### Usage
-- Visit any `youtube.com/watch`, `music.youtube.com/watch`, or playlist page.
-- Click the injected **Download** button to open the inline quality popover.
-- When `list=` is present, toggle **Download All in Playlist** to queue the playlist (up to 200 items per job).
-- Open the extension popup to view live SSE progress bars, filter jobs (`All`, `Active`, `Done`, `Failed`), cancel/retry individual items, adjust concurrency/output folder, or **Copy Path** / **Open Folder**.
+1. Upgrade yt-dlp in the backend environment:
 
----
+   ```powershell
+   cd backend
+   .\.venv\Scripts\python.exe -m pip install -U yt-dlp
+   ```
 
-## Running Tests
+2. Restart `backend/run.py`.
+3. Configure a cookies file or browser cookies if your account/session is required.
+4. Wait and retry if YouTube/CDN access is temporarily restricted.
 
-**Backend unit & integration tests:**
+The backend does not bypass DRM or CAPTCHA challenges.
+
+### Stale `PATH` after installing `ffmpeg`
+
+The backend re-checks `ffmpeg` on requests and searches common WinGet, Scoop, Chocolatey, and standard install locations. It does not help if the process inherited an old terminal environment. Restart PowerShell, restart the backend, and run `ffmpeg -version`. As a direct override:
+
+```powershell
+$env:YTDL_FFMPEG_PATH = "C:\path\to\ffmpeg.exe"
+```
+
+### Windows Defender or Microsoft Store Python alias
+
+- If `py -3.13` opens a Store prompt or resolves to a `WindowsApps` alias, install or repair the normal Python 3.13 launcher/interpreter, for example with `winget install -e --id Python.Python.3.13`, then reopen PowerShell.
+- Use `py -0p` or `where.exe python` to confirm that `py` and `python` resolve to a real installed interpreter rather than a Store alias.
+- If Windows Security quarantines or blocks `.venv\Scripts\python.exe`, confirm the file is from the local virtual environment, restore it only if your organization permits it, and recreate the environment:
+
+  ```powershell
+  cd backend
+  Remove-Item -Recurse -Force .venv
+  py -3.13 -m venv .venv
+  ```
+
+- Defender-controlled-folder or antivirus policy may block `.venv` file creation or DLL loading. Ask your administrator before adding the repository or `.venv` to exclusions. Do not disable Windows Security for this project.
+
+### Run tests
+
+Backend tests use the backend virtual environment:
+
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-**Extension URL parsing & SPA/DOM non-duplication tests (Node 18+):**
+Extension tests use Node.js from the repository root:
+
 ```powershell
 node --test extension/tests/extension.test.js
+```
+
+You can also syntax-check the extension JavaScript:
+
+```powershell
 node --check extension/shared/url-utils.js
 node --check extension/content.js
 node --check extension/background.js
 node --check extension/popup.js
 ```
 
----
+## Personal Use and Terms
 
-## Troubleshooting
-
-- **"ffmpeg was not found on PATH" / HD or MP3 fails:**
-  Install `ffmpeg` (`winget install Gyan.FFmpeg`), restart your terminal and backend, and verify `GET http://127.0.0.1:8765/health` reports `runtime.ffmpeg.available: true`.
-- **Outdated `yt-dlp` / HTTP 403 / `nsig` extraction errors:**
-  Update `yt-dlp` inside your venv and restart the backend:
-  ```powershell
-  .\backend\.venv\Scripts\python.exe -m pip install -U yt-dlp
-  ```
-- **Extension popup shows "Offline":**
-  Ensure `python backend/run.py` is running and listening on `127.0.0.1:8765`. Check whether another process is already using port `8765`.
-- **Download button does not appear after SPA navigation:**
-  Reload the tab once after loading/reloading the unpacked extension (`chrome://extensions` reload disconnects existing content scripts).
-- **Large playlists:**
-  Playlists are capped at 200 items per job (`MAX_PLAYLIST_ITEMS`) for responsiveness. Private/deleted entries are skipped automatically.
-- **Bot check / "Sign in to confirm you're not a bot":**
-  This tool does not bypass CAPTCHAs or interactive verification challenges. Try again later or with a different network/video.
-
----
-
-## Dry-Run Verification Checklist
-
-- [ ] Backend installs cleanly in `backend/.venv` and starts on `127.0.0.1:8765`.
-- [ ] `GET /health` reports `yt-dlp` version and `ffmpeg` availability accurately.
-- [ ] Requests with non-extension `Origin` headers (e.g., `https://evil.example.com`) return `403`.
-- [ ] `POST /probe` rejects non-YouTube domains with `400`.
-- [ ] `POST /open-folder` rejects paths outside the configured output directory with `400`.
-- [ ] Backend `pytest` suite passes (URL/playlist parsing, filename sanitization, CORS/security, concurrency cap, cancel, retry, SSE format).
-- [ ] Extension `node --test` suite passes (URL parsing, formatting, non-duplicating button across `pushState` & `yt-navigate-finish`, cleanup on non-watch routes).
-- [ ] All extension JS files pass `node --check` and contain no `innerHTML` usage.
-- [ ] Unpacked extension loads cleanly in Chrome/Edge without Manifest V3 errors.
+This project is intended for personal use and for material you are authorized to download. Respect YouTube and YouTube Music terms, applicable copyright rules, channel restrictions, member-only/private content, and local laws. The software does not bypass DRM, CAPTCHA, or authentication challenges.
