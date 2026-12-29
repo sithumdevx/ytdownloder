@@ -1168,3 +1168,341 @@ test("popup.js formats partial playlist summary counts and scopes Retry Failed t
 
   assert.match(byId.get("error-banner-text").textContent, /32\/33 downloaded, 1 unavailable/);
 });
+
+test("url-utils exports native host name and builds setup command", () => {
+  assert.equal(utils.NATIVE_HOST_NAME, "com.ytdl.companion");
+  assert.match(utils.SETUP_COMMAND, /install-windows\.ps1/);
+  assert.equal(
+    utils.buildSetupCommand("abcdefghijklmnopabcdefghijklmnop"),
+    `${utils.SETUP_COMMAND} -ExtensionId abcdefghijklmnopabcdefghijklmnop`
+  );
+  assert.equal(utils.buildSetupCommand("bad id!"), utils.SETUP_COMMAND);
+});
+
+test("popup.js shows offline card with Start Helper, fallback command, and polls until online", async () => {
+  class MockEl {
+    constructor(tag, id = "") {
+      this.tagName = String(tag || "div").toUpperCase();
+      this.id = id;
+      this.className = "";
+      this.textContent = "";
+      this.value = "";
+      this.disabled = false;
+      this.style = {};
+      this.children = [];
+      this.parentNode = null;
+      this.attrs = new Map();
+      this._listeners = new Map();
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => cls.forEach((c) => this.classList._set.add(c)),
+        remove: (...cls) => cls.forEach((c) => this.classList._set.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) {
+            if (this.classList._set.has(c)) this.classList._set.delete(c);
+            else this.classList._set.add(c);
+          } else if (force) this.classList._set.add(c);
+          else this.classList._set.delete(c);
+        },
+        contains: (c) => this.classList._set.has(c)
+      };
+    }
+    get firstChild() { return this.children[0] || null; }
+    appendChild(ch) { ch.parentNode = this; this.children.push(ch); return ch; }
+    removeChild(ch) {
+      const idx = this.children.indexOf(ch);
+      if (idx >= 0) { this.children.splice(idx, 1); ch.parentNode = null; }
+      return ch;
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    addEventListener(name, fn) {
+      const arr = this._listeners.get(name) || [];
+      arr.push(fn);
+      this._listeners.set(name, arr);
+    }
+    async click() {
+      for (const fn of this._listeners.get("click") || []) await fn({});
+    }
+  }
+
+  const byId = new Map();
+  for (const id of [
+    "backend-status", "backend-meta", "offline-card", "offline-status-text",
+    "start-helper-btn", "recheck-health-btn", "setup-command-code", "copy-setup-cmd-btn",
+    "runtime-warnings", "error-banner", "error-banner-text", "error-banner-close",
+    "settings-toggle", "settings-panel", "output-dir-input", "concurrency-input",
+    "save-settings-btn", "open-folder-btn", "copy-folder-btn", "clear-done-btn",
+    "stat-active", "stat-queued", "stat-done", "stat-error", "overall-pct",
+    "overall-bar", "job-list", "toast"
+  ]) {
+    const node = new MockEl("div", id);
+    if (id === "offline-card") node.classList.add("hidden");
+    byId.set(id, node);
+  }
+
+  let backendOnline = false;
+  let startBackendCalls = 0;
+  let pollCallback = null;
+  let clearedIntervals = 0;
+
+  const context = {
+    globalThis: null,
+    YTDLUrlUtils: utils,
+    document: {
+      getElementById: (id) => byId.get(id) || null,
+      createElement: (tag) => new MockEl(tag),
+      querySelectorAll: () => []
+    },
+    window: { addEventListener() {} },
+    navigator: { clipboard: { writeText: async () => {} } },
+    EventSource: class { addEventListener() {} close() {} },
+    chrome: {
+      runtime: {
+        id: "abcdefghijklmnopabcdefghijklmnop",
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          if (msg.type === "CHECK_HEALTH") {
+            if (backendOnline) {
+              cb({
+                ok: true,
+                data: {
+                  status: "ok",
+                  runtime: { ready: true, warnings: [], yt_dlp: { version: "2026.12.12" }, ffmpeg: { available: true } },
+                  config: { output_dir: "C:\\Downloads", max_concurrency: 2 }
+                }
+              });
+            } else {
+              cb({ ok: false, status: 0, code: "BACKEND_OFFLINE", error: "Cannot reach backend." });
+            }
+            return;
+          }
+          if (msg.type === "START_BACKEND") {
+            startBackendCalls += 1;
+            cb({ ok: true, action: "start_backend", status: "starting", backend_running: false });
+            return;
+          }
+          if (msg.type === "GET_JOBS") {
+            cb({ ok: backendOnline, data: backendOnline ? { jobs: [], summary: { active_items: 0, queued_items: 0, done_items: 0, error_items: 0, overall_progress: 0 } } : null });
+            return;
+          }
+          cb({ ok: true, data: {} });
+        }
+      }
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: (fn) => {
+      pollCallback = fn;
+      return 42;
+    },
+    clearInterval: () => {
+      clearedIntervals += 1;
+    },
+    console: { info() {}, error() {}, warn() {}, log() {} }
+  };
+  context.globalThis = context;
+
+  const popupCode = fs.readFileSync(path.join(__dirname, "..", "popup.js"), "utf8");
+  vm.runInNewContext(popupCode, context);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(byId.get("offline-card").classList.contains("hidden"), false, "offline card should be visible");
+  assert.match(byId.get("setup-command-code").textContent, /abcdefghijklmnopabcdefghijklmnop/);
+
+  await byId.get("start-helper-btn").click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(startBackendCalls, 1);
+  assert.equal(typeof pollCallback, "function", "should poll until backend comes online");
+  assert.equal(byId.get("start-helper-btn").disabled, true);
+
+  backendOnline = true;
+  await pollCallback();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(byId.get("offline-card").classList.contains("hidden"), true, "offline card should hide once online");
+  assert.equal(byId.get("backend-status").textContent, "Online");
+  assert.ok(clearedIntervals >= 1, "polling interval should be cleared when online");
+});
+
+test("content.js renders offline card on BACKEND_OFFLINE and wakes backend via Start Helper", async () => {
+  class MockNode {
+    constructor(tagName) {
+      this.tagName = String(tagName || "div").toUpperCase();
+      this.id = "";
+      this.className = "";
+      this.textContent = "";
+      this.children = [];
+      this.parentNode = null;
+      this.attrs = new Map();
+      this.style = {};
+      this.disabled = false;
+      this.nodeType = 1;
+      this.isConnected = true;
+      this._listeners = new Map();
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => cls.forEach((c) => this.classList._set.add(c)),
+        remove: (...cls) => cls.forEach((c) => this.classList._set.delete(c)),
+        toggle: (c, force) => {
+          if (force) this.classList._set.add(c);
+          else this.classList._set.delete(c);
+        },
+        contains: (c) => this.classList._set.has(c)
+      };
+    }
+    get parentElement() { return this.parentNode; }
+    get firstChild() { return this.children[0] || null; }
+    get nextSibling() { return null; }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) { this.children.splice(idx, 1); child.parentNode = null; }
+      return child;
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    hasAttribute(k) { return this.attrs.has(k); }
+    addEventListener(name, fn) {
+      const arr = this._listeners.get(name) || [];
+      arr.push(fn);
+      this._listeners.set(name, arr);
+    }
+    async click() {
+      const evt = { target: this, preventDefault() {}, stopPropagation() {} };
+      for (const fn of this._listeners.get("click") || []) await fn(evt);
+    }
+    contains(other) { return other === this || this.children.some((c) => c.contains && c.contains(other)); }
+    getBoundingClientRect() { return { left: 100, bottom: 200, top: 164, width: 110, height: 36 }; }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    querySelectorAll(sel) {
+      const parts = sel.split(",").map((s) => s.trim());
+      const out = [];
+      const matchesOne = (node, p) => {
+        if (p === "#ytdl-local-btn-root") return node.id === "ytdl-local-btn-root";
+        if (p === "#ytdl-local-popover") return node.id === "ytdl-local-popover";
+        if (p === "[data-ytdl-role='button-root']") return node.attrs.get("data-ytdl-role") === "button-root";
+        if (p.startsWith(".")) return node.className.split(/\s+/).includes(p.slice(1));
+        if (p === "ytd-watch-metadata #actions #top-level-buttons-computed") {
+          return node.id === "top-level-buttons-computed";
+        }
+        return false;
+      };
+      const walk = (node) => {
+        for (const p of parts) { if (matchesOne(node, p)) { out.push(node); break; } }
+        for (const ch of node.children) walk(ch);
+      };
+      walk(this);
+      return out;
+    }
+  }
+
+  const body = new MockNode("body");
+  const actionBar = new MockNode("div");
+  actionBar.id = "top-level-buttons-computed";
+  body.appendChild(actionBar);
+  const htmlEl = new MockNode("html");
+  htmlEl.setAttribute("dark", "");
+
+  let online = false;
+  let startBackendCalls = 0;
+  let probeCalls = 0;
+
+  const context = {
+    globalThis: null,
+    window: { innerWidth: 1280, innerHeight: 720, addEventListener() {}, dispatchEvent() {} },
+    document: {
+      body,
+      documentElement: htmlEl,
+      createElement: (tag) => new MockNode(tag),
+      createElementNS: (_ns, tag) => new MockNode(tag),
+      getElementById: (id) => {
+        const walk = (n) => {
+          if (n.id === id) return n;
+          for (const c of n.children) { const hit = walk(c); if (hit) return hit; }
+          return null;
+        };
+        return walk(body);
+      },
+      querySelector: (sel) => body.querySelector(sel),
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      addEventListener() {},
+      removeEventListener() {}
+    },
+    location: { href: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", hostname: "www.youtube.com" },
+    history: { pushState() {}, replaceState() {} },
+    navigator: { clipboard: { writeText: async () => {} } },
+    Event: class Event { constructor(type) { this.type = type; } },
+    MutationObserver: class { observe() {} disconnect() {} },
+    chrome: {
+      runtime: {
+        id: "abcdefghijklmnopabcdefghijklmnop",
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          if (msg.type === "PROBE_URL") {
+            probeCalls += 1;
+            if (!online) {
+              cb({ ok: false, status: 0, code: "BACKEND_OFFLINE", error: "offline" });
+            } else {
+              cb({
+                ok: true,
+                data: {
+                  normalized_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                  kind: "video",
+                  is_music: false,
+                  title: "Recovered Video",
+                  has_playlist: false,
+                  video_options: [{ id: "video-720p", mode: "video", label: "720p MP4", container: "mp4", requires_ffmpeg: true }],
+                  audio_options: [],
+                  warnings: [],
+                  ffmpeg_available: true,
+                  yt_dlp_version: "2026.12.12"
+                }
+              });
+            }
+            return;
+          }
+          if (msg.type === "START_BACKEND") {
+            startBackendCalls += 1;
+            online = true;
+            cb({ ok: true, action: "start_backend", status: "started", backend_running: true });
+            return;
+          }
+          cb({ ok: true, data: {} });
+        }
+      }
+    },
+    YTDLUrlUtils: utils,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    console: { info() {}, error() {}, warn() {}, log() {} }
+  };
+  context.globalThis = context;
+
+  const contentCode = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
+  vm.runInNewContext(contentCode, context);
+
+  await body.querySelector(".ytdl-trigger-btn").click();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(body.querySelector(".ytdl-offline-card"), "offline card should render");
+  assert.ok(body.querySelector(".ytdl-start-helper-btn"), "Start Helper button should render");
+  assert.match(body.querySelector(".ytdl-cmd-code").textContent, /abcdefghijklmnopabcdefghijklmnop/);
+
+  await body.querySelector(".ytdl-start-helper-btn").click();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(startBackendCalls, 1);
+  assert.equal(probeCalls, 2, "should automatically re-probe after backend wakes up");
+  assert.ok(body.querySelector(".ytdl-format-row"), "format list should render after recovery");
+});

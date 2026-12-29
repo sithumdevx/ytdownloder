@@ -1,7 +1,82 @@
 importScripts("shared/url-utils.js");
 
 const API_BASE = globalThis.YTDLUrlUtils.BACKEND_BASE_URL;
+const NATIVE_HOST_NAME = globalThis.YTDLUrlUtils.NATIVE_HOST_NAME || "com.ytdl.companion";
 const REQUEST_TIMEOUT_MS = 35000;
+const NATIVE_TIMEOUT_MS = 7000;
+
+function mapNativeHostError(rawMessage) {
+  const msg = String(rawMessage || "Native messaging host call failed.");
+  const lower = msg.toLowerCase();
+  if (lower.includes("not found") || lower.includes("no such native application")) {
+    return {
+      ok: false,
+      code: "NATIVE_HOST_NOT_INSTALLED",
+      error: "Native helper host is not registered yet. Run the setup command below once in PowerShell."
+    };
+  }
+  if (lower.includes("forbidden") || lower.includes("access to the specified")) {
+    return {
+      ok: false,
+      code: "NATIVE_HOST_FORBIDDEN",
+      error: `This extension ID (${chrome.runtime.id || "unknown"}) is not authorized in the native host manifest. Re-run setup with -ExtensionId.`
+    };
+  }
+  return {
+    ok: false,
+    code: "NATIVE_HOST_ERROR",
+    error: msg
+  };
+}
+
+function callNativeHost(action, timeoutMs = NATIVE_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    if (typeof chrome === "undefined" || !chrome.runtime || typeof chrome.runtime.sendNativeMessage !== "function") {
+      resolve({
+        ok: false,
+        code: "NATIVE_HOST_UNAVAILABLE",
+        error: "Native Messaging API is unavailable in this browser context."
+      });
+      return;
+    }
+
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        code: "NATIVE_HOST_TIMEOUT",
+        error: "Timed out waiting for the local native helper host."
+      });
+    }, timeoutMs);
+
+    try {
+      chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { action }, (response) => {
+        if (chrome.runtime.lastError) {
+          finish(mapNativeHostError(chrome.runtime.lastError.message));
+          return;
+        }
+        if (!response || typeof response !== "object") {
+          finish({
+            ok: false,
+            code: "NATIVE_HOST_EMPTY",
+            error: "Native helper host returned an empty response."
+          });
+          return;
+        }
+        finish(response);
+      });
+    } catch (err) {
+      finish(mapNativeHostError(err && err.message ? err.message : String(err)));
+    }
+  });
+}
 
 async function fetchJson(path, options = {}) {
   const controller = new AbortController();
@@ -111,6 +186,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const resp = await fetchJson("/health", { timeoutMs: 5000 });
         if (resp.ok && resp.data && resp.data.queue) {
           updateBadgeFromSummary(resp.data.queue);
+        }
+        return resp;
+      }
+
+      case "PING_NATIVE_HOST": {
+        return callNativeHost("ping", 5000);
+      }
+
+      case "START_BACKEND": {
+        const resp = await callNativeHost("start_backend", 8000);
+        if (resp && resp.ok && resp.backend_running) {
+          await refreshBadge();
         }
         return resp;
       }

@@ -2,6 +2,16 @@
   "use strict";
 
   const BACKEND_BASE_URL = "http://127.0.0.1:8765";
+  const NATIVE_HOST_NAME = "com.ytdl.companion";
+  const SETUP_COMMAND = "powershell -ExecutionPolicy Bypass -File .\\installer\\install-windows.ps1";
+
+  function buildSetupCommand(extensionId) {
+    const cleanId = typeof extensionId === "string" ? extensionId.trim() : "";
+    if (cleanId && /^[a-zA-Z0-9-]{8,64}$/.test(cleanId)) {
+      return `${SETUP_COMMAND} -ExtensionId ${cleanId}`;
+    }
+    return SETUP_COMMAND;
+  }
 
   const ALLOWED_HOSTS = new Set([
     "youtube.com",
@@ -139,6 +149,9 @@
 
   const api = {
     BACKEND_BASE_URL,
+    NATIVE_HOST_NAME,
+    SETUP_COMMAND,
+    buildSetupCommand,
     parsePageContext,
     isMixPlaylistId,
     formatBytes,

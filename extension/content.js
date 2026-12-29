@@ -30,6 +30,8 @@
     observer: null,
     debounceTimer: null,
     urlPollTimer: null,
+    offlinePollTimer: null,
+    startingHelper: false,
     globalListenersBound: false
   };
 
@@ -372,12 +374,32 @@
     }
   }
 
+  function getSetupCommand() {
+    const extId =
+      typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id
+        ? chrome.runtime.id
+        : "";
+    if (utils && typeof utils.buildSetupCommand === "function") {
+      return utils.buildSetupCommand(extId);
+    }
+    return "powershell -ExecutionPolicy Bypass -File .\\installer\\install-windows.ps1";
+  }
+
+  function stopOfflinePolling() {
+    if (state.offlinePollTimer) {
+      clearInterval(state.offlinePollTimer);
+      state.offlinePollTimer = null;
+    }
+    state.startingHelper = false;
+  }
+
   function closePopover(force) {
     if (!force && state.busyFormatId) {
       return;
     }
     state.popoverOpen = false;
     state.probeSeq += 1;
+    stopOfflinePolling();
     unbindPopoverListeners();
     const existing = document.getElementById(POPOVER_ID);
     if (existing && existing.parentNode) {
@@ -474,6 +496,171 @@
     body.appendChild(el("div", "ytdl-spinner"));
     body.appendChild(el("p", "ytdl-muted", "Fetching qualities, formats & sizes..."));
     pop.appendChild(body);
+  }
+
+  function renderOfflineCard(pop, anchorBtn, statusMessage, isStarting) {
+    clearChildren(pop);
+    renderPopoverHeader(pop, "Local helper offline", "127.0.0.1:8765 is not running");
+
+    const body = el("div", "ytdl-pop-body");
+    const card = el("div", `ytdl-offline-card${isStarting ? " ytdl-offline-starting" : ""}`);
+
+    const head = el("div", "ytdl-offline-card-head");
+    head.appendChild(el("div", "ytdl-offline-dot"));
+    const copy = el("div", "ytdl-offline-copy");
+    copy.appendChild(el("div", "ytdl-offline-title", "Helper is offline"));
+    const statusEl = el(
+      "div",
+      "ytdl-offline-status",
+      statusMessage || "Click Start Helper to wake the local backend automatically."
+    );
+    copy.appendChild(statusEl);
+    head.appendChild(copy);
+    card.appendChild(head);
+
+    const actions = el("div", "ytdl-offline-actions");
+    const startBtn = el(
+      "button",
+      "ytdl-action-btn ytdl-action-primary ytdl-start-helper-btn",
+      isStarting ? "Starting…" : "Start Helper"
+    );
+    startBtn.type = "button";
+    startBtn.disabled = Boolean(isStarting);
+    startBtn.addEventListener("click", (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      startHelperFromPopover(anchorBtn);
+    });
+
+    const retryBtn = el("button", "ytdl-action-btn ytdl-action-secondary", "Retry");
+    retryBtn.type = "button";
+    retryBtn.addEventListener("click", (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      stopOfflinePolling();
+      runProbe(anchorBtn);
+    });
+
+    actions.appendChild(startBtn);
+    actions.appendChild(retryBtn);
+    card.appendChild(actions);
+
+    const fallback = el("div", "ytdl-offline-fallback");
+    fallback.appendChild(
+      el("div", "ytdl-offline-fallback-label", "One-time auto-start setup (Windows PowerShell):")
+    );
+    const cmdRow = el("div", "ytdl-cmd-row");
+    const setupCmd = getSetupCommand();
+    const cmdCode = el("code", "ytdl-cmd-code", setupCmd);
+    const copyBtn = el("button", "ytdl-action-btn ytdl-action-secondary ytdl-copy-cmd-btn", "Copy");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      try {
+        if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(setupCmd);
+          copyBtn.textContent = "Copied";
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+          }, 2000);
+        } else {
+          copyBtn.textContent = "Select";
+        }
+      } catch (_) {
+        copyBtn.textContent = "Blocked";
+      }
+    });
+    cmdRow.appendChild(cmdCode);
+    cmdRow.appendChild(copyBtn);
+    fallback.appendChild(cmdRow);
+    card.appendChild(fallback);
+
+    body.appendChild(card);
+    pop.appendChild(body);
+    positionPopover(pop, anchorBtn);
+  }
+
+  function pollHelperUntilOnline(anchorBtn) {
+    if (state.offlinePollTimer) {
+      clearInterval(state.offlinePollTimer);
+      state.offlinePollTimer = null;
+    }
+    let attempts = 0;
+    const maxAttempts = 15;
+    state.offlinePollTimer = setInterval(async () => {
+      if (!state.popoverOpen) {
+        stopOfflinePolling();
+        return;
+      }
+      attempts += 1;
+      const healthResp = await sendMessage({ type: "CHECK_HEALTH" });
+      if (healthResp && healthResp.ok && healthResp.data) {
+        stopOfflinePolling();
+        if (state.popoverOpen) {
+          runProbe(anchorBtn);
+        }
+        return;
+      }
+      const activePop = document.getElementById(POPOVER_ID);
+      if (!activePop || !state.popoverOpen) {
+        stopOfflinePolling();
+        return;
+      }
+      if (attempts >= maxAttempts) {
+        stopOfflinePolling();
+        renderOfflineCard(
+          activePop,
+          anchorBtn,
+          "Helper did not come online yet. Check backend.log or run the setup command below.",
+          false
+        );
+      } else {
+        const statusEl = activePop.querySelector(".ytdl-offline-status");
+        if (statusEl) {
+          statusEl.textContent = `Waiting for 127.0.0.1:8765… (${attempts}/${maxAttempts})`;
+        }
+      }
+    }, 1000);
+  }
+
+  async function startHelperFromPopover(anchorBtn) {
+    if (state.startingHelper) return;
+    state.startingHelper = true;
+
+    const pop = document.getElementById(POPOVER_ID);
+    if (pop) {
+      renderOfflineCard(pop, anchorBtn, "Waking local helper via Native Messaging…", true);
+    }
+
+    const startResp = await sendMessage({ type: "START_BACKEND" });
+    if (!state.popoverOpen) {
+      stopOfflinePolling();
+      return;
+    }
+
+    const activePop = document.getElementById(POPOVER_ID);
+    if (!activePop) {
+      stopOfflinePolling();
+      return;
+    }
+
+    if (startResp && startResp.ok) {
+      if (startResp.backend_running) {
+        stopOfflinePolling();
+        runProbe(anchorBtn);
+        return;
+      }
+      renderOfflineCard(activePop, anchorBtn, "Starting backend… waiting for 127.0.0.1:8765", true);
+      pollHelperUntilOnline(anchorBtn);
+      return;
+    }
+
+    state.startingHelper = false;
+    const msg =
+      (startResp && startResp.error) ||
+      "Native helper host is not registered yet. Run the setup command below once in PowerShell.";
+    renderOfflineCard(activePop, anchorBtn, msg, false);
   }
 
   function renderError(pop, message, onRetry) {
@@ -753,6 +940,15 @@
 
     if (!resp.ok || !resp.data) {
       console.error("[YTDL] POST /probe failed:", resp);
+      if (resp.code === "BACKEND_OFFLINE" || resp.status === 0) {
+        renderOfflineCard(
+          activePop,
+          anchorBtn,
+          "Start the local helper on 127.0.0.1:8765 to load formats and downloads.",
+          false
+        );
+        return;
+      }
       const errStatus = resp.status ? ` (HTTP ${resp.status}${resp.code ? ` · ${resp.code}` : ""})` : "";
       renderError(
         activePop,

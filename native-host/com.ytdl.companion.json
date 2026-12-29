@@ -1,0 +1,9 @@
+{
+  "name": "com.ytdl.companion",
+  "description": "Local YouTube Downloader Companion native messaging host (ping and wake local backend).",
+  "path": "host.cmd",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://YOUR_EXTENSION_ID_HERE/"
+  ]
+}

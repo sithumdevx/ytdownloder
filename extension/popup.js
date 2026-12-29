@@ -12,6 +12,8 @@
     expandedJobs: new Set(),
     sse: null,
     pollTimer: null,
+    helperPollTimer: null,
+    startingHelper: false,
     toastTimer: null,
     settingsLoaded: false
   };
@@ -19,6 +21,12 @@
   const els = {
     backendStatus: document.getElementById("backend-status"),
     backendMeta: document.getElementById("backend-meta"),
+    offlineCard: document.getElementById("offline-card"),
+    offlineStatusText: document.getElementById("offline-status-text"),
+    startHelperBtn: document.getElementById("start-helper-btn"),
+    recheckHealthBtn: document.getElementById("recheck-health-btn"),
+    setupCommandCode: document.getElementById("setup-command-code"),
+    copySetupCmdBtn: document.getElementById("copy-setup-cmd-btn"),
     runtimeWarnings: document.getElementById("runtime-warnings"),
     errorBanner: document.getElementById("error-banner"),
     errorBannerText: document.getElementById("error-banner-text"),
@@ -103,18 +111,129 @@
     });
   }
 
+  function getSetupCommand() {
+    const extId = chrome && chrome.runtime && chrome.runtime.id ? chrome.runtime.id : "";
+    if (utils && typeof utils.buildSetupCommand === "function") {
+      return utils.buildSetupCommand(extId);
+    }
+    return "powershell -ExecutionPolicy Bypass -File .\\installer\\install-windows.ps1";
+  }
+
+  function stopHelperPolling() {
+    if (state.helperPollTimer) {
+      clearInterval(state.helperPollTimer);
+      state.helperPollTimer = null;
+    }
+  }
+
+  function setOfflineCardState(statusText, isStarting) {
+    if (!els.offlineCard) return;
+    if (els.offlineStatusText && statusText) {
+      els.offlineStatusText.textContent = statusText;
+    }
+    els.offlineCard.classList.toggle("starting", Boolean(isStarting));
+    if (els.startHelperBtn) {
+      els.startHelperBtn.disabled = Boolean(isStarting);
+      els.startHelperBtn.textContent = isStarting ? "Starting…" : "Start Helper";
+    }
+    if (els.setupCommandCode) {
+      els.setupCommandCode.textContent = getSetupCommand();
+    }
+  }
+
+  function startHelperPolling() {
+    stopHelperPolling();
+    let attempts = 0;
+    const maxAttempts = 15;
+    state.helperPollTimer = setInterval(async () => {
+      attempts += 1;
+      const healthResp = await sendMessage({ type: "CHECK_HEALTH" });
+      if (healthResp && healthResp.ok && healthResp.data) {
+        stopHelperPolling();
+        state.startingHelper = false;
+        renderHealth(healthResp);
+        showToast("Local helper is online.");
+        await refreshJobsOnce();
+        connectEventStream();
+        return;
+      }
+      if (attempts >= maxAttempts) {
+        stopHelperPolling();
+        state.startingHelper = false;
+        setOfflineCardState(
+          "Helper did not come online yet. Check %LOCALAPPDATA%\\LocalYouTubeDownloader\\backend.log or run the setup command below.",
+          false
+        );
+      } else {
+        setOfflineCardState(
+          `Waiting for 127.0.0.1:8765… (${attempts}/${maxAttempts})`,
+          true
+        );
+      }
+    }, 1000);
+  }
+
+  async function handleStartHelper() {
+    if (state.startingHelper) return;
+    state.startingHelper = true;
+    setOfflineCardState("Waking local helper via Native Messaging…", true);
+
+    const startResp = await sendMessage({ type: "START_BACKEND" });
+    if (startResp && startResp.ok) {
+      if (startResp.backend_running) {
+        const healthResp = await sendMessage({ type: "CHECK_HEALTH" });
+        if (healthResp && healthResp.ok && healthResp.data) {
+          stopHelperPolling();
+          state.startingHelper = false;
+          renderHealth(healthResp);
+          showToast("Local helper is online.");
+          await refreshJobsOnce();
+          connectEventStream();
+          return;
+        }
+      }
+      setOfflineCardState("Starting backend… waiting for 127.0.0.1:8765", true);
+      startHelperPolling();
+      return;
+    }
+
+    state.startingHelper = false;
+    const detail =
+      (startResp && startResp.error) ||
+      "Native helper host is unavailable. Run the setup command below once in PowerShell.";
+    setOfflineCardState(detail, false);
+    showToast(detail, true);
+  }
+
   function renderHealth(healthResp) {
     clearChildren(els.runtimeWarnings);
 
     if (!healthResp || !healthResp.ok || !healthResp.data) {
       els.backendStatus.textContent = "Offline";
       els.backendStatus.className = "status-pill status-offline";
-      els.backendMeta.textContent = "Start backend on 127.0.0.1:8765";
-      els.runtimeWarnings.classList.remove("hidden");
-      els.runtimeWarnings.appendChild(
-        el("div", null, "Backend offline. Run `python backend/run.py` to enable probing and downloads.")
-      );
+      els.backendMeta.textContent = "127.0.0.1:8765 not responding";
+      if (els.offlineCard) {
+        els.offlineCard.classList.remove("hidden");
+        if (!state.startingHelper) {
+          setOfflineCardState(
+            "Start the companion backend on 127.0.0.1:8765 to probe and download media.",
+            false
+          );
+        }
+      } else {
+        els.runtimeWarnings.classList.remove("hidden");
+        els.runtimeWarnings.appendChild(
+          el("div", null, "Backend offline. Run `python backend/run.py` to enable probing and downloads.")
+        );
+      }
       return;
+    }
+
+    stopHelperPolling();
+    state.startingHelper = false;
+    if (els.offlineCard) {
+      els.offlineCard.classList.add("hidden");
+      els.offlineCard.classList.remove("starting");
     }
 
     const data = healthResp.data;
@@ -548,6 +667,41 @@
   els.errorBannerClose.addEventListener("click", hideErrorBanner);
   els.toast.addEventListener("click", () => els.toast.classList.add("hidden"));
 
+  if (els.setupCommandCode) {
+    els.setupCommandCode.textContent = getSetupCommand();
+  }
+  if (els.startHelperBtn) {
+    els.startHelperBtn.addEventListener("click", handleStartHelper);
+  }
+  if (els.recheckHealthBtn) {
+    els.recheckHealthBtn.addEventListener("click", async () => {
+      const [healthResp, jobsResp] = await Promise.all([
+        sendMessage({ type: "CHECK_HEALTH" }),
+        sendMessage({ type: "GET_JOBS" })
+      ]);
+      renderHealth(healthResp);
+      if (healthResp.ok) {
+        hideErrorBanner();
+        showToast("Local helper is online.");
+        connectEventStream();
+      }
+      if (jobsResp.ok && jobsResp.data) {
+        applySnapshot(jobsResp.data);
+      }
+    });
+  }
+  if (els.copySetupCmdBtn) {
+    els.copySetupCmdBtn.addEventListener("click", async () => {
+      const cmd = getSetupCommand();
+      try {
+        await navigator.clipboard.writeText(cmd);
+        showToast("Copied setup command.");
+      } catch (_) {
+        showToast("Clipboard blocked — select and copy the command above.", true);
+      }
+    });
+  }
+
   els.settingsToggle.addEventListener("click", () => {
     const hidden = els.settingsPanel.classList.toggle("hidden");
     els.settingsToggle.setAttribute("aria-expanded", String(!hidden));
@@ -626,6 +780,7 @@
 
   window.addEventListener("unload", () => {
     stopFallbackPolling();
+    stopHelperPolling();
     if (state.sse) {
       try {
         state.sse.close();

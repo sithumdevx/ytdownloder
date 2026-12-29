@@ -134,6 +134,100 @@ body {
   background: var(--surface-2);
 }
 
+.offline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.offline-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.offline-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+  flex-shrink: 0;
+}
+
+.offline-card.starting .offline-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+}
+
+.offline-card-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.offline-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fecaca;
+}
+
+.offline-subtitle {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #fca5a5;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.offline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.offline-actions .btn-primary {
+  flex: 1;
+}
+
+.offline-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.offline-fallback-label {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.setup-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.setup-cmd-code {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow-x: auto;
+  user-select: all;
+}
+
 .runtime-banner {
   display: flex;
   flex-direction: column;
