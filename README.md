@@ -47,6 +47,33 @@ flowchart LR
 
 ## Silent Auto-Start Setup (Windows)
 
+## One-Command Windows Manager
+
+The repository root includes `Downloder-Setup.cmd`. From File Explorer, double-click it or run it from CMD:
+
+```bat
+Downloder-Setup.cmd
+```
+
+The menu provides:
+
+1. **Install / Repair** — detects Chrome, Edge, Brave, Opera, and Vivaldi, lets you select one/several/All, copies the extension folder path to the clipboard, runs the installer, and opens the selected browser extension pages.
+2. **Uninstall All** — confirms, stops the backend/EXE, removes the Scheduled Task and Native Messaging registrations, removes the local helper data/logs/`.venv`, and prints the final manual extension-removal reminder.
+3. **Check Status** — reports port `8765` health, `LocalYouTubeDownloaderBackend` state, and detected browsers.
+4. **Open Repo / README** — opens the GitHub repository and local `README.md`.
+0. **Exit** — closes the manager.
+
+Automation examples:
+
+```bat
+Downloder-Setup.cmd install all
+Downloder-Setup.cmd install chrome,edge <EXTENSION_ID>
+Downloder-Setup.cmd uninstall
+Downloder-Setup.cmd status
+```
+
+The CMD manager delegates installation and removal to `installer\install-windows.ps1` and `installer\uninstall-windows.ps1`; do not maintain separate browser/task state in a second script.
+
 ### Prerequisites
 
 - Desktop **Python 3.13** (not the Microsoft Store `WindowsApps` alias):
@@ -96,6 +123,7 @@ Optional installer flags:
 | --- | --- |
 | `-ExtensionId <ID>` | Authorizes your Chrome/Edge extension ID in `allowed_origins`. |
 | `-FfmpegPath <PATH>` | Explicit path to `ffmpeg.exe` or its `bin\` directory to verify. |
+| `-ExePath <PATH>` | Prefer a standalone `DownloderBackend.exe` instead of setting up `.venv`. |
 | `-TaskName <NAME>` | Override the default Scheduled Task name (`LocalYouTubeDownloaderBackend`). |
 | `-SkipPipInstall` | Skip `pip install` when only updating the task or Native Messaging registration. |
 | `-SkipTask` | Skip Scheduled Task creation. |
@@ -112,7 +140,15 @@ To cleanly remove the Scheduled Task, stop any running backend launched from thi
 powershell -ExecutionPolicy Bypass -File .\installer\uninstall-windows.ps1
 ```
 
+To also remove a standalone companion copy, pass `-RemoveExe`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\uninstall-windows.ps1 -RemoveExe
+```
+
 Optional flags: `-RemoveVenv` (also delete `backend\.venv`) and `-RemoveLogs` (also delete `%LOCALAPPDATA%\LocalYouTubeDownloader\backend.log`).
+
+The uninstaller also removes legacy downloader tasks and startup launchers, stops repo-bound `python.exe`, `pythonw.exe`, and `DownloderBackend.exe` processes, and removes known companion Native Messaging host keys/manifests across Chrome, Edge, Brave, Opera, and Vivaldi.
 
 ### Native Messaging host (`native-host/`)
 
@@ -138,6 +174,47 @@ py -3.13 -m venv .venv
 ```
 
 If PowerShell blocks `.venv\Scripts\Activate.ps1`, either invoke `.\.venv\Scripts\python.exe` directly or run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.
+
+### Standalone `DownloderBackend.exe` (recommended for releases)
+
+Build the Windows companion from a real desktop Python 3.13 installation:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\build-companion-exe.ps1
+```
+
+The build:
+
+- Uses `backend/run.py` and bundles FastAPI, Uvicorn, Pydantic, `yt-dlp`, and their required runtime modules.
+- Creates `dist\DownloderBackend.exe`.
+- Optionally bundles `ffmpeg.exe` and `ffprobe.exe` from `release\ffmpeg.exe`, `release\ffmpeg\ffmpeg.exe`, or `release\bin\ffmpeg.exe`.
+- Can be reproduced with `.\installer\build-companion-exe.ps1 -Clean -Python313 C:\path\to\Python313\python.exe`.
+
+To prepare a GitHub Release, include at least:
+
+- `DownloderBackend.exe`
+- `extension/` as an unpacked extension ZIP
+- Optional `ffmpeg.exe` and `ffprobe.exe` in the release folder/archive
+
+For a one-folder release layout:
+
+```text
+release/
+  DownloderBackend.exe
+  ffmpeg/
+    ffmpeg.exe
+    ffprobe.exe
+```
+
+Install or upgrade a Release companion without creating or managing `backend\.venv`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\install-windows.ps1 `
+  -ExePath C:\path\to\DownloderBackend.exe `
+  -ExtensionId <YOUR_EXTENSION_ID>
+```
+
+The installer first prefers `DownloderBackend.exe` from `-ExePath`, `release\`, `dist\`, or `%LOCALAPPDATA%\LocalYouTubeDownloader\`. It copies the executable and optional bundled `ffmpeg.exe`/`ffprobe.exe` into that companion data folder, registers the Scheduled Task to run the EXE directly, and keeps `backend\.venv` as a source-development fallback.
 
 ## Configuration
 

@@ -81,9 +81,20 @@ def _default_repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def _resolve_backend_launch(repo_root: Path) -> tuple[Path, Path]:
+def _resolve_backend_launch(repo_root: Path) -> tuple[Path, Path | None]:
     backend_dir = repo_root / "backend"
     run_py = backend_dir / "run.py"
+
+    companion_data = Path(os.environ.get("LOCALAPPDATA", "")) / "LocalYouTubeDownloader"
+    exe_candidates = [
+        repo_root / "release" / "DownloderBackend.exe",
+        repo_root / "dist" / "DownloderBackend.exe",
+        companion_data / "DownloderBackend.exe",
+    ]
+    for exe in exe_candidates:
+        if exe.is_file():
+            return exe, None
+
     if not run_py.is_file():
         raise FileNotFoundError(f"Backend entrypoint not found: {run_py}")
 
@@ -109,9 +120,9 @@ def _resolve_backend_launch(repo_root: Path) -> tuple[Path, Path]:
     )
 
 
-def _spawn_backend(python_exe: Path, run_py: Path) -> None:
+def _spawn_backend(executable: Path, run_py: Path | None) -> None:
     kwargs: dict[str, Any] = {
-        "cwd": str(run_py.parent),
+        "cwd": str(run_py.parent if run_py is not None else executable.parent),
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
@@ -126,7 +137,10 @@ def _spawn_backend(python_exe: Path, run_py: Path) -> None:
     else:
         kwargs["start_new_session"] = True
 
-    subprocess.Popen([str(python_exe), str(run_py)], **kwargs)
+    command = [str(executable)]
+    if run_py is not None:
+        command.append(str(run_py))
+    subprocess.Popen(command, **kwargs)
 
 
 def handle_message(
@@ -134,7 +148,7 @@ def handle_message(
     *,
     repo_root: Path | None = None,
     health_check: Callable[[], bool] = is_backend_running,
-    spawn_fn: Callable[[Path, Path], None] = _spawn_backend,
+    spawn_fn: Callable[[Path, Path | None], None] = _spawn_backend,
     wait_seconds: float = 2.0,
     poll_interval: float = 0.25,
 ) -> dict[str, Any]:

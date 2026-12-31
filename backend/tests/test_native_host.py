@@ -111,6 +111,28 @@ def test_handle_start_backend_spawns_and_detects_ready(tmp_path: Path) -> None:
     assert spawned == [(exe, run_py)]
 
 
+def test_handle_start_backend_prefers_standalone_exe(tmp_path: Path) -> None:
+    nh = _load_native_host_module()
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    exe = dist_dir / "DownloderBackend.exe"
+    exe.write_bytes(b"MZ")
+
+    spawned: list[tuple[Path, Path | None]] = []
+    checks = iter([False, True])
+    resp = nh.handle_message(
+        {"action": "start_backend"},
+        repo_root=tmp_path,
+        health_check=lambda: next(checks, True),
+        spawn_fn=lambda executable, argument: spawned.append((executable, argument)),
+        wait_seconds=1.0,
+        poll_interval=0.01,
+    )
+    assert resp["ok"] is True
+    assert resp["status"] == "started"
+    assert spawned == [(exe, None)]
+
+
 def test_handle_start_backend_reports_starting_when_warmup_exceeds_wait(tmp_path: Path) -> None:
     nh = _load_native_host_module()
     backend_dir = tmp_path / "backend"
@@ -149,3 +171,42 @@ def test_handle_unknown_action_returns_error() -> None:
     resp = nh.handle_message({"action": "reboot"})
     assert resp["ok"] is False
     assert resp["code"] == "UNKNOWN_ACTION"
+
+
+def test_root_manager_and_installer_browser_support() -> None:
+    manager = REPO_ROOT / "Downloder-Setup.cmd"
+    installer = REPO_ROOT / "installer" / "install-windows.ps1"
+    uninstaller = REPO_ROOT / "installer" / "uninstall-windows.ps1"
+
+    assert manager.is_file()
+    manager_text = manager.read_text(encoding="utf-8")
+    assert "[1]" in manager_text and "Install / Repair" in manager_text
+    assert "[2]" in manager_text and "Uninstall All" in manager_text
+    assert "[3]" in manager_text and "Check Status" in manager_text
+    assert "[4]" in manager_text and "Open Repo / README" in manager_text
+    assert "[0]" in manager_text and "Exit" in manager_text
+    assert ":print_header" in manager_text
+    assert "Downloder V2 - Local Media Downloader Installer" in manager_text
+    assert "Select an option [1-4, 0 to exit]" in manager_text
+    assert '--status' in manager_text
+    assert '--uninstall' in manager_text
+    assert '--install' in manager_text
+    assert 'set "CLI_MODE=1"' in manager_text
+    assert "set \"GITHUB_URL=https://github.com/sithumdevx/ytdownloder\"" in manager_text
+    assert "for /F" in manager_text
+    assert "Brave" in manager_text
+    assert "Opera" in manager_text
+    assert "Vivaldi" in manager_text
+
+    installer_text = installer.read_text(encoding="utf-8")
+    uninstaller_text = uninstaller.read_text(encoding="utf-8")
+    assert "[string[]]$Browsers" in installer_text
+    assert "[string[]]$Browsers" in uninstaller_text
+    assert '-Browsers "Chrome","Edge","Brave","Opera","Vivaldi"' in manager_text
+    assert "-RemoveVenv -RemoveLogs -RemoveExe -Browsers" in manager_text
+    assert 'LocalYouTubeDownloaderBackend' in uninstaller_text
+    assert 'DownloderBackend.exe' in uninstaller_text
+    assert 'Microsoft\\Windows\\Start Menu\\Programs\\Startup' in uninstaller_text
+    assert 'com.downloder.companion' in uninstaller_text
+    assert 'Log file is locked or could not be removed' in uninstaller_text
+    assert 'Virtual environment is locked or could not be removed' in uninstaller_text

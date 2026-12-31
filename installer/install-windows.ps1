@@ -3,6 +3,8 @@ param(
     [string]$ExtensionId = "",
     [string]$TaskName = "LocalYouTubeDownloaderBackend",
     [string]$FfmpegPath = "",
+    [string]$ExePath = "",
+    [string[]]$Browsers = @(),
     [switch]$SkipPipInstall,
     [switch]$SkipTask,
     [switch]$SkipNativeHost,
@@ -25,6 +27,7 @@ $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 $VenvPythonw = Join-Path $VenvDir "Scripts\pythonw.exe"
 $NativeHostDir = Join-Path $RepoRoot "native-host"
 $NativeHostPy = Join-Path $NativeHostDir "native_host.py"
+ $CompanionExeCandidates = @()
 
 $CompanionDataDir = Join-Path $env:LOCALAPPDATA "LocalYouTubeDownloader"
 $InstalledManifestPath = Join-Path $CompanionDataDir "$NativeHostName.json"
@@ -33,6 +36,9 @@ $LogFilePath = Join-Path $CompanionDataDir "backend.log"
 
 $ChromeRegKey = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$NativeHostName"
 $EdgeRegKey = "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$NativeHostName"
+$BraveRegKey = "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\$NativeHostName"
+$OperaRegKey = "HKCU:\Software\Opera Software\Opera Stable\NativeMessagingHosts\$NativeHostName"
+$VivaldiRegKey = "HKCU:\Software\Vivaldi\NativeMessagingHosts\$NativeHostName"
 
 function Write-Step([string]$Message) {
     Write-Host "`n==> $Message" -ForegroundColor Cyan
@@ -198,13 +204,6 @@ function Test-BackendHealth {
 Write-Host "Local YouTube Downloader - Windows Companion Installer" -ForegroundColor White
 Write-Host "Repo root: $RepoRoot"
 
-if (-not (Test-Path -LiteralPath $RunPy -PathType Leaf)) {
-    throw "Backend entrypoint not found at $RunPy"
-}
-if (-not (Test-Path -LiteralPath $RequirementsTxt -PathType Leaf)) {
-    throw "requirements.txt not found at $RequirementsTxt"
-}
-
 if (-not [string]::IsNullOrWhiteSpace($ExtensionId)) {
     $ExtensionId = $ExtensionId.Trim()
     if ($ExtensionId -notmatch "^[a-zA-Z0-9-]{8,64}$") {
@@ -212,18 +211,43 @@ if (-not [string]::IsNullOrWhiteSpace($ExtensionId)) {
     }
 }
 
-# Step 1: Detect real desktop Python 3.13 (skipping WindowsApps aliases)
-Write-Step "Checking Python 3.13 installation"
-$DesktopPython = Find-DesktopPython313
-if (-not $DesktopPython) {
-    Write-Host ""
-    Write-Host "Desktop Python 3.13 was not found (Microsoft Store WindowsApps aliases are skipped)." -ForegroundColor Red
-    Write-Host "Install Python 3.13 with:" -ForegroundColor Yellow
-    Write-Host "  winget install -e --id Python.Python.3.13" -ForegroundColor White
-    Write-Host "Then reopen PowerShell and re-run this script." -ForegroundColor Yellow
-    exit 1
+# Prefer a standalone companion executable. Python/.venv is only a source-development fallback.
+$CompanionExeCandidates = @()
+if (-not [string]::IsNullOrWhiteSpace($ExePath)) {
+    $CompanionExeCandidates += $ExePath
 }
-Write-Ok "Found Python 3.13: $DesktopPython"
+$CompanionExeCandidates += @(
+    (Join-Path $RepoRoot "release\DownloderBackend.exe"),
+    (Join-Path $RepoRoot "dist\DownloderBackend.exe"),
+    (Join-Path $CompanionDataDir "DownloderBackend.exe")
+)
+
+$CompanionExe = $null
+foreach ($candidate in $CompanionExeCandidates) {
+    if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        $CompanionExe = (Resolve-Path -LiteralPath $candidate).Path
+        break
+    }
+}
+
+$DesktopPython = $null
+if ($CompanionExe) {
+    Write-Step "Using standalone companion executable"
+    Write-Ok "Found DownloderBackend.exe: $CompanionExe"
+} else {
+    # Step 1: Detect real desktop Python 3.13 (skipping WindowsApps aliases)
+    Write-Step "Checking Python 3.13 installation"
+    $DesktopPython = Find-DesktopPython313
+    if (-not $DesktopPython) {
+        Write-Host ""
+        Write-Host "Desktop Python 3.13 was not found (Microsoft Store WindowsApps aliases are skipped)." -ForegroundColor Red
+        Write-Host "Install Python 3.13 with:" -ForegroundColor Yellow
+        Write-Host "  winget install -e --id Python.Python.3.13" -ForegroundColor White
+        Write-Host "Then reopen PowerShell and re-run this script." -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Ok "Found Python 3.13: $DesktopPython"
+}
 
 # Step 2: Verify/locate ffmpeg
 Write-Step "Checking ffmpeg"
@@ -238,51 +262,79 @@ if ($FfmpegInfo) {
     Write-Host "       (Or pass -FfmpegPath 'C:\path\to\ffmpeg\bin' / set YTDL_FFMPEG_PATH.)" -ForegroundColor DarkGray
 }
 
-# Step 3: Set up backend/.venv cleanly
-Write-Step "Setting up backend virtual environment ($VenvDir)"
-$NeedRecreate = $false
-if (Test-Path -LiteralPath $VenvDir) {
-    $VenvVerified = Test-Python313Executable $VenvPython
-    if (-not $VenvVerified) {
-        Write-Warn "Existing .venv is missing, broken, or not Python 3.13. Recreating cleanly..."
-        $NeedRecreate = $true
-    } else {
-        Write-Ok "Existing .venv is valid Python 3.13."
-    }
+if ($CompanionExe) {
+    $LauncherExe = $CompanionExe
+    $LauncherArgument = ""
+    $LauncherWorkingDirectory = $RepoRoot
 } else {
-    $NeedRecreate = $true
-}
-
-if ($NeedRecreate) {
+    if (-not (Test-Path -LiteralPath $RunPy -PathType Leaf)) {
+        throw "Backend entrypoint not found at $RunPy"
+    }
+    if (-not (Test-Path -LiteralPath $RequirementsTxt -PathType Leaf)) {
+        throw "requirements.txt not found at $RequirementsTxt"
+    }
+    # Step 3: Set up backend/.venv cleanly for local source development only.
+    Write-Step "Setting up backend virtual environment ($VenvDir)"
+    $NeedRecreate = $false
     if (Test-Path -LiteralPath $VenvDir) {
-        Remove-Item -LiteralPath $VenvDir -Recurse -Force
+        $VenvVerified = Test-Python313Executable $VenvPython
+        if (-not $VenvVerified) {
+            Write-Warn "Existing .venv is missing, broken, or not Python 3.13. Recreating cleanly..."
+            $NeedRecreate = $true
+        } else {
+            Write-Ok "Existing .venv is valid Python 3.13."
+        }
+    } else {
+        $NeedRecreate = $true
     }
-    & $DesktopPython -m venv $VenvDir
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
-        throw "Failed to create virtual environment at $VenvDir"
-    }
-    Write-Ok "Created fresh .venv."
-}
 
-if (-not $SkipPipInstall) {
-    Write-Host "  Installing/updating backend dependencies..." -ForegroundColor DarkGray
-    & $VenvPython -m pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to upgrade pip inside .venv."
+    if ($NeedRecreate) {
+        if (Test-Path -LiteralPath $VenvDir) {
+            Remove-Item -LiteralPath $VenvDir -Recurse -Force
+        }
+        & $DesktopPython -m venv $VenvDir
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
+            throw "Failed to create virtual environment at $VenvDir"
+        }
+        Write-Ok "Created fresh .venv."
     }
-    & $VenvPython -m pip install -r $RequirementsTxt
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to install packages from $RequirementsTxt."
-    }
-    Write-Ok "Dependencies installed."
-} else {
-    Write-Warn "Skipped pip install (-SkipPipInstall)."
-}
 
-$LauncherExe = if (Test-Path -LiteralPath $VenvPythonw -PathType Leaf) { $VenvPythonw } else { $VenvPython }
+    if (-not $SkipPipInstall) {
+        Write-Host "  Installing/updating backend dependencies..." -ForegroundColor DarkGray
+        & $VenvPython -m pip install --upgrade pip
+        if ($LASTEXITCODE -ne 0) { throw "Failed to upgrade pip inside .venv." }
+        & $VenvPython -m pip install -r $RequirementsTxt
+        if ($LASTEXITCODE -ne 0) { throw "Failed to install packages from $RequirementsTxt." }
+        Write-Ok "Dependencies installed."
+    } else {
+        Write-Warn "Skipped pip install (-SkipPipInstall)."
+    }
+
+    $LauncherExe = if (Test-Path -LiteralPath $VenvPythonw -PathType Leaf) { $VenvPythonw } else { $VenvPython }
+    $LauncherArgument = "`"$RunPy`""
+    $LauncherWorkingDirectory = $BackendDir
+}
 
 if (-not (Test-Path -LiteralPath $CompanionDataDir)) {
     New-Item -ItemType Directory -Path $CompanionDataDir -Force | Out-Null
+}
+if ($CompanionExe) {
+    $InstalledCompanionExe = Join-Path $CompanionDataDir "DownloderBackend.exe"
+    $SourceResolved = (Resolve-Path -LiteralPath $CompanionExe).Path
+    $DestinationResolved = if (Test-Path -LiteralPath $InstalledCompanionExe -PathType Leaf) { (Resolve-Path -LiteralPath $InstalledCompanionExe).Path } else { "" }
+    if ($SourceResolved -ne $DestinationResolved) {
+        Copy-Item -LiteralPath $CompanionExe -Destination $InstalledCompanionExe -Force
+    }
+    $LauncherExe = $InstalledCompanionExe
+    $LauncherArgument = ""
+    $LauncherWorkingDirectory = $CompanionDataDir
+}
+if ($CompanionExe -and $FfmpegInfo) {
+    Copy-Item -LiteralPath $FfmpegInfo.Path -Destination (Join-Path $CompanionDataDir "ffmpeg.exe") -Force
+    $SourceFfprobe = Join-Path (Split-Path -Parent $FfmpegInfo.Path) "ffprobe.exe"
+    if (Test-Path -LiteralPath $SourceFfprobe -PathType Leaf) {
+        Copy-Item -LiteralPath $SourceFfprobe -Destination (Join-Path $CompanionDataDir "ffprobe.exe") -Force
+    }
 }
 
 # Step 4: Register per-user Scheduled Task (at logon, hidden window, restart-on-failure)
@@ -290,10 +342,14 @@ if (-not $SkipTask) {
     Write-Step "Registering per-user Scheduled Task '$TaskName'"
     $UserId = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
 
-    $Action = New-ScheduledTaskAction `
-        -Execute $LauncherExe `
-        -Argument "`"$RunPy`"" `
-        -WorkingDirectory $BackendDir
+    $ActionParams = @{
+        Execute = $LauncherExe
+        WorkingDirectory = $LauncherWorkingDirectory
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LauncherArgument)) {
+        $ActionParams.Argument = $LauncherArgument
+    }
+    $Action = New-ScheduledTaskAction @ActionParams
 
     $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $UserId
 
@@ -336,10 +392,18 @@ if (-not $SkipNativeHost) {
         throw "Native messaging host script not found at $NativeHostPy"
     }
 
+    $NativeHostPython = $VenvPython
+    if (-not (Test-Path -LiteralPath $NativeHostPython -PathType Leaf)) {
+        $NativeHostPython = "python.exe"
+        $pyCommand = Get-Command python -ErrorAction SilentlyContinue
+        if ($pyCommand -and $pyCommand.Source) {
+            $NativeHostPython = $pyCommand.Source
+        }
+    }
     $LauncherLines = @(
         "@echo off",
         "setlocal",
-        "`"$VenvPython`" -u `"$NativeHostPy`"",
+        "`"$NativeHostPython`" -u `"$NativeHostPy`"",
         "exit /b %ERRORLEVEL%"
     )
     [System.IO.File]::WriteAllLines($InstalledLauncherPath, $LauncherLines, [System.Text.Encoding]::ASCII)
@@ -361,7 +425,22 @@ if (-not $SkipNativeHost) {
     $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($InstalledManifestPath, $ManifestJson, $Utf8NoBom)
 
-    foreach ($RegPath in @($ChromeRegKey, $EdgeRegKey)) {
+    if ($Browsers.Count -eq 0) {
+        $Browsers = @("Chrome", "Edge")
+    }
+    $BrowserRegKeys = @()
+    foreach ($Browser in $Browsers) {
+        switch ($Browser.Trim()) {
+            "Chrome" { $BrowserRegKeys += $ChromeRegKey }
+            "Edge" { $BrowserRegKeys += $EdgeRegKey }
+            "Brave" { $BrowserRegKeys += $BraveRegKey }
+            "Opera" { $BrowserRegKeys += @($OperaRegKey, $ChromeRegKey) }
+            "Vivaldi" { $BrowserRegKeys += $VivaldiRegKey }
+        }
+    }
+    $BrowserRegKeys = $BrowserRegKeys | Select-Object -Unique
+
+    foreach ($RegPath in $BrowserRegKeys) {
         if (-not (Test-Path -LiteralPath $RegPath)) {
             New-Item -Path $RegPath -Force | Out-Null
         }
@@ -369,7 +448,7 @@ if (-not $SkipNativeHost) {
     }
 
     Write-Ok "Wrote manifest: $InstalledManifestPath"
-    Write-Ok "Registered HKCU keys for Google Chrome and Microsoft Edge."
+    Write-Ok "Registered HKCU Native Messaging keys for: $($Browsers -join ', ')."
 
     if (-not $ExtensionId) {
         Write-Warn "No -ExtensionId supplied; allowed_origins uses a placeholder."

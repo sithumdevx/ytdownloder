@@ -27,6 +27,10 @@ def _iter_ffmpeg_candidates(binary_name: str = "ffmpeg") -> list[Path]:
     candidates: list[Path] = []
     exe_name = f"{binary_name}.exe" if sys.platform == "win32" else binary_name
 
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        candidates.append(Path(frozen_root) / exe_name)
+
     # Explicit user override via environment variable.
     env_override = os.environ.get("YTDL_FFMPEG_PATH", "").strip()
     if env_override:
